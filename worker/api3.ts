@@ -8,6 +8,7 @@ import {
 } from "./api";
 import { audit, buildIcs, emailStatus, metaSend, metaStatus, notify, publicToken, sendEmail, toCsv } from "./integrations";
 import { ALLOWED_MIME, clientIp, passwordProblem, rateLimit, safeFilename, uploadProblem } from "./security";
+import { buildBackupPayload, createBackup, pruneAudit, runMaintenance } from "./maintenance";
 
 const invoiceTotals = (items: any[], taxRate: number, discount: number) => {
   const subtotal = items.reduce((s, i) => s + Number(i.qty || 0) * Number(i.unit_price || 0), 0);
@@ -16,6 +17,47 @@ const invoiceTotals = (items: any[], taxRate: number, discount: number) => {
 };
 
 const MAX_ATTACHMENT = 1_200_000;
+
+async function applyBackup(env: Env, payload: any): Promise<{ ok: boolean; error?: string }> {
+  if (!payload || payload.format !== "nexora-backup") return { ok: false, error: "invalid_backup" };
+  const tables = payload.tables || {};
+  const incomingUsers = Array.isArray(tables.users) ? tables.users : [];
+  if (!incomingUsers.some((u: any) => u && u.role === "owner")) return { ok: false, error: "backup_has_no_owner" };
+  const statements: Stmt[] = [];
+  for (const table of [...BACKUP_TABLES].reverse()) {
+    if (!Array.isArray(tables[table])) continue;
+    statements.push({ sql: `DELETE FROM ${table}` });
+  }
+  for (const table of BACKUP_TABLES) {
+    const rows = tables[table];
+    if (!Array.isArray(rows)) continue;
+    for (const row of rows) {
+      const cols = Object.keys(row).filter((c) => COLUMN_SAFE.test(c));
+      if (!cols.length) continue;
+      statements.push({
+        sql: `INSERT OR REPLACE INTO ${table} (${cols.join(",")}) VALUES (${cols.map(() => "?").join(",")})`,
+        params: cols.map((c) => row[c]),
+      });
+    }
+  }
+  if (statements.length > 5000) return { ok: false, error: "backup_too_large" };
+  await run(env, statements);
+  if (payload.settings && typeof payload.settings === "object") {
+    const settingsStatements: Stmt[] = [];
+    for (const [key, value] of Object.entries(payload.settings)) {
+      if (!COLUMN_SAFE.test(key)) continue;
+      settingsStatements.push({
+        sql: "INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)",
+        params: [key, String(value ?? "")],
+      });
+    }
+    await run(env, settingsStatements);
+  }
+  return { ok: true };
+}
+
+
+
 
 // Uploads are checked against a file-reputation service only when the owner has
 // saved a key for it. With no key, nothing is scanned and the report says so.
@@ -963,22 +1005,7 @@ export const routes3: Route[] = [
     handler: async ({ env, user }) => {
       requireUser({ env, user } as Ctx);
       if (user.role !== "owner") return fail("owner_only", 403);
-      const tables = BACKUP_TABLES;
-      const data: Record<string, any[]> = {};
-      for (const table of tables) {
-        data[table] = await all(env, `SELECT * FROM ${table}`);
-      }
-      const settings = await getSettings(env);
-      const redacted = { ...settings };
-      for (const key of SECRET_SETTINGS) if (key in redacted) redacted[key] = "";
-      const payload = {
-        format: "nexora-backup",
-        version: 2,
-        exported_at: nowIso(),
-        tables: data,
-        settings: redacted,
-        note: "Settings secrets (API keys, channel tokens, storefront keys) are redacted on export. Re-enter them after a restore.",
-      };
+      const payload = await buildBackupPayload(env);
       return new Response(JSON.stringify(payload, null, 2), {
         status: 200,
         headers: {
@@ -1042,6 +1069,93 @@ export const routes3: Route[] = [
       if (!(await can(env, user, "manage_finance"))) return fail("forbidden", 403);
       await exec(env, "UPDATE invoices SET public_token = NULL, public_token_expires_at = NULL WHERE id = ?", [params.id]);
       await audit(env, user.id, "invoice.revoke", "invoice", params.id, "public link revoked");
+      return json({ ok: true });
+    },
+  },
+
+  // ── scheduled backups ────────────────────────────────────────────────────
+  {
+    method: "GET",
+    path: "/api/backups",
+    handler: async ({ env, user }) => {
+      requireUser({ env, user } as Ctx);
+      if (user.role !== "owner") return fail("owner_only", 403);
+      const rows = await all<any>(
+        env,
+        "SELECT id, kind, created_at, size_bytes FROM backups ORDER BY created_at DESC LIMIT 40"
+      );
+      const settings = await getSettings(env);
+      return json({
+        rows,
+        keep: { daily: 7, weekly: 4 },
+        last_run: settings.last_backup_at || "",
+        last_status: settings.last_backup_status || "",
+        last_prune: settings.last_prune_at || "",
+        last_prune_status: settings.last_prune_status || "",
+        retention_days: Number(settings.audit_retention_days || 180),
+        cron: "0 1 * * *",
+      });
+    },
+  },
+  {
+    method: "POST",
+    path: "/api/backups/run",
+    handler: async ({ env, user, query }) => {
+      requireUser({ env, user } as Ctx);
+      if (user.role !== "owner") return fail("owner_only", 403);
+      const limit = await rateLimit(env, `backup-run:${user.id}`, 6, 3600);
+      if (!limit.allowed) return fail("too_many_requests", 429);
+      const kind = String(query.get("kind") || "manual");
+      if (kind === "maintenance") {
+        const result = await runMaintenance(env);
+        await audit(env, user.id, "backup.maintenance", "backup", "cron", "maintenance run triggered");
+        return json({ ok: true, result });
+      }
+      const made = await createBackup(env, ["daily", "weekly", "manual"].includes(kind) ? kind : "manual");
+      await audit(env, user.id, "backup.create", "backup", made.id, `${made.kind} backup ${Math.round(made.size / 1024)} KB`);
+      return json({ ok: true, id: made.id, size: made.size, kind: made.kind });
+    },
+  },
+  {
+    method: "GET",
+    path: "/api/backups/:id",
+    handler: async ({ env, user, params }) => {
+      requireUser({ env, user } as Ctx);
+      if (user.role !== "owner") return fail("owner_only", 403);
+      const row = await one<any>(env, "SELECT * FROM backups WHERE id = ?", [params.id]);
+      if (!row) return fail("not_found", 404);
+      return new Response(row.tables_json, {
+        status: 200,
+        headers: {
+          "content-type": "application/json; charset=utf-8",
+          "content-disposition": `attachment; filename="nexora-${row.kind}-${String(row.created_at).slice(0, 10)}.json"`,
+          "cache-control": "no-store",
+        },
+      });
+    },
+  },
+  {
+    method: "POST",
+    path: "/api/backups/:id/restore",
+    handler: async ({ env, user, params }) => {
+      requireUser({ env, user } as Ctx);
+      if (user.role !== "owner") return fail("owner_only", 403);
+      const row = await one<any>(env, "SELECT tables_json, kind FROM backups WHERE id = ?", [params.id]);
+      if (!row) return fail("not_found", 404);
+      if (row.kind === "audit") return fail("audit_export_not_restorable");
+      const result = await applyBackup(env, JSON.parse(row.tables_json));
+      if (!result.ok) return fail(result.error || "restore_failed");
+      await audit(env, user.id, "backup.restore", "backup", params.id, "workspace restored from snapshot");
+      return json({ ok: true });
+    },
+  },
+  {
+    method: "DELETE",
+    path: "/api/backups/:id",
+    handler: async ({ env, user, params }) => {
+      requireUser({ env, user } as Ctx);
+      if (user.role !== "owner") return fail("owner_only", 403);
+      await exec(env, "DELETE FROM backups WHERE id = ?", [params.id]);
       return json({ ok: true });
     },
   },

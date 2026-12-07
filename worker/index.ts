@@ -4,6 +4,7 @@ import { HttpError, currentUser, fail, getSettings, routes } from "./api";
 import { routes2 } from "./api2";
 import { routes3 } from "./api3";
 import { routes4 } from "./api4";
+import { runMaintenance } from "./maintenance";
 import { audit } from "./integrations";
 import { CSRF_HEADER, clientIp, readCookie, verifyMetaSignature } from "./security";
 
@@ -106,6 +107,9 @@ async function handleApi(req: Request, env: Env): Promise<Response> {
 }
 
 export default {
+  async scheduled(_event: any, env: Env, ctx: any): Promise<void> {
+    ctx.waitUntil(runMaintenance(env).catch(() => undefined));
+  },
   async fetch(req: Request, env: Env): Promise<Response> {
     const url = new URL(req.url);
     if (url.pathname.startsWith("/api/")) return handleApi(req, env);

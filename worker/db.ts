@@ -60,6 +60,13 @@ const SCHEMA_V2 = [
     user_agent TEXT,
     ip TEXT
   )`,
+  `CREATE TABLE IF NOT EXISTS backups (
+    id TEXT PRIMARY KEY,
+    kind TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    size_bytes INTEGER DEFAULT 0,
+    tables_json TEXT NOT NULL
+  )`,
   `CREATE TABLE IF NOT EXISTS login_tickets (
     token TEXT PRIMARY KEY,
     user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
@@ -380,7 +387,7 @@ const SCHEMA_V2 = [
   `CREATE INDEX IF NOT EXISTS idx_users_token ON users(ics_token)`,
 ];
 
-const LATEST_VERSION = 4;
+const LATEST_VERSION = 5;
 
 // ── legacy tables (databases created before schema v2) ─────────────────────
 export const LEGACY_COLUMNS: Record<string, string[]> = {
@@ -438,6 +445,20 @@ const rebuild = (table: string, definition: string) => {
 };
 
 export const MIGRATIONS: Migration[] = [
+  {
+    version: 5,
+    name: "scheduled_backups",
+    statements: [
+      `CREATE TABLE IF NOT EXISTS backups (
+        id TEXT PRIMARY KEY,
+        kind TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        size_bytes INTEGER DEFAULT 0,
+        tables_json TEXT NOT NULL
+      )`,
+      "CREATE INDEX IF NOT EXISTS idx_backups_created ON backups(created_at)",
+    ],
+  },
   {
     version: 4,
     name: "two_factor_and_session_metadata",

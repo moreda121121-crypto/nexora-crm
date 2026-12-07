@@ -13,6 +13,8 @@ export default function Settings() {
   const [saving, setSaving] = useState(false);
   const [demoBusy, setDemoBusy] = useState(false);
   const [backupBusy, setBackupBusy] = useState(false);
+  const [snapshots, setSnapshots] = useState<any>(null);
+  const [retention, setRetention] = useState("180");
   const [restoreBusy, setRestoreBusy] = useState(false);
   const [products, setProducts] = useState("");
   const [integrations, setIntegrations] = useState<any>(null);
@@ -34,6 +36,7 @@ export default function Settings() {
 
   useEffect(() => {
     load();
+    loadSnapshots();
   }, []);
 
   if (loading || !settings) return <Spinner label={t("common.loading")} />;
@@ -74,7 +77,7 @@ export default function Settings() {
     try {
       await api.post("/api/demo/seed");
       await refresh();
-      toast.push(t("common.saved"));
+      toast.push(t("settings.save"));
       window.location.reload();
     } catch (e: any) {
       toast.push(e.status === 409 ? "Demo data already loaded" : e.status === 403 ? t("error.forbidden") : t("error.generic"), "error");
@@ -89,12 +92,59 @@ export default function Settings() {
     try {
       await api.del("/api/demo");
       await refresh();
-      toast.push(t("common.saved"));
+      toast.push(t("settings.save"));
       window.location.reload();
     } catch (e: any) {
       toast.push(e.status === 403 ? t("error.forbidden") : t("error.generic"), "error");
     } finally {
       setDemoBusy(false);
+    }
+  };
+
+  const loadSnapshots = async () => {
+    try {
+      const res = await api.get<any>("/api/backups");
+      setSnapshots(res);
+      setRetention(String(res.retention_days || 180));
+    } catch {
+      setSnapshots({ rows: [] });
+    }
+  };
+
+  const runBackup = async (kind: string) => {
+    setBackupBusy(true);
+    try {
+      await api.post(`/api/backups/run?kind=${kind}`, {});
+      toast.push(t("settings.backupRan"));
+      await loadSnapshots();
+    } catch {
+      toast.push(t("error.generic"), "error");
+    } finally {
+      setBackupBusy(false);
+    }
+  };
+
+  const restoreSnapshot = async (id: string) => {
+    if (!window.confirm(t("settings.backupConfirm"))) return;
+    setRestoreBusy(true);
+    try {
+      await api.post(`/api/backups/${id}/restore`, {});
+      toast.push(t("settings.backupRestored"));
+      window.location.reload();
+    } catch {
+      toast.push(t("settings.backupFailed"), "error");
+    } finally {
+      setRestoreBusy(false);
+    }
+  };
+
+  const saveRetention = async () => {
+    try {
+      await api.patch("/api/settings", { audit_retention_days: retention });
+      toast.push(t("settings.save"));
+      await loadSnapshots();
+    } catch {
+      toast.push(t("error.generic"), "error");
     }
   };
 
@@ -328,6 +378,53 @@ export default function Settings() {
             </label>
           </div>
           <p className="small muted" style={{ marginTop: 12 }}>{t("settings.backupWarn")}</p>
+
+          <div className="spread" style={{ marginTop: 16, paddingTop: 12, borderTop: "1px solid var(--line)" }}>
+            <div>
+              <div className="card-title" style={{ fontSize: 14 }}>{t("settings.snapshots")}</div>
+              <div className="small muted">
+                {t("settings.lastRun")}: {snapshots?.last_run ? new Date(snapshots.last_run).toLocaleString(undefined, { day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit" }) : t("settings.never")}
+                {snapshots?.last_status ? ` · ${snapshots.last_status}` : ""}
+              </div>
+              <div className="small muted">{t("settings.cronNote")}</div>
+            </div>
+            <Button icon="refresh" loading={backupBusy} onClick={() => runBackup("manual")}>{t("settings.runNow")}</Button>
+          </div>
+
+          {snapshots?.rows?.length ? (
+            <div className="stack" style={{ gap: 0, marginTop: 10 }}>
+              {snapshots.rows.map((row: any) => (
+                <div key={row.id} className="spread" style={{ padding: "8px 0", borderTop: "1px solid var(--line)", gap: 12 }}>
+                  <span className="small" style={{ display: "flex", gap: 8, alignItems: "center" }}>
+                    <span className="audit-action">{row.kind}</span>
+                    <span className="muted">{new Date(row.created_at).toLocaleString(undefined, { day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit" })}</span>
+                    <span className="muted">{Math.round(Number(row.size_bytes) / 1024)} KB</span>
+                  </span>
+                  <span style={{ display: "flex", gap: 6 }}>
+                    <a className="btn btn-ghost btn-sm" href={`/api/backups/${row.id}`} download>
+                      {t("settings.download")}
+                    </a>
+                    {row.kind !== "audit" ? (
+                      <Button variant="ghost" loading={restoreBusy} onClick={() => restoreSnapshot(row.id)}>{t("settings.restore")}</Button>
+                    ) : null}
+                  </span>
+                </div>
+              ))}
+            </div>
+          ) : (
+            <p className="small muted" style={{ marginTop: 10 }}>{t("settings.noSnapshots")}</p>
+          )}
+
+          <div className="row" style={{ gap: 10, alignItems: "flex-end", marginTop: 16, paddingTop: 12, borderTop: "1px solid var(--line)", flexWrap: "wrap" }}>
+            <Field label={t("settings.retention")}>
+              <Input value={retention} onChange={(e) => setRetention(e.target.value)} inputMode="numeric" style={{ width: 110 }} />
+            </Field>
+            <Button icon="check" onClick={saveRetention}>{t("settings.save")}</Button>
+            <span className="small muted" style={{ paddingBottom: 8 }}>
+              {t("settings.lastPrune")}: {snapshots?.last_prune ? new Date(snapshots.last_prune).toLocaleDateString() : t("settings.never")}
+              {snapshots?.last_prune_status ? ` · ${snapshots.last_prune_status}` : ""}
+            </span>
+          </div>
         </div>
       ) : null}
 
