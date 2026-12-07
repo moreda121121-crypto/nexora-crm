@@ -1,6 +1,7 @@
 // NEXORA CRM — HTTP API (core: auth, workspace, contacts, companies, leads, deals, overview)
 import type { Env, Stmt } from "./db";
 import { buildSeed, clearSeed } from "./seed";
+import { newRecoveryCodes, newTotpSecret, otpauthUrl, verifyTotp } from "./totp";
 import { CSRF_COOKIE, clearRateLimit, clientIp, csrfCookie, passwordProblem, randomToken, rateLimit, readCookie as readCsrfCookie } from "./security";
 
 export type Ctx = {
@@ -245,6 +246,15 @@ export const routes: Route[] = [
       if (!user || user.status !== "active") return fail("invalid_credentials", 401);
       if (!(await verifyPassword(password, user.password_hash))) return fail("invalid_credentials", 401);
       await clearRateLimit(env, `login:${ip}:${email}`);
+      // Two-factor: a password alone never mints a session when TOTP is on. The
+      // client gets a short-lived ticket and must present a valid code.
+      if (Number(user.totp_enabled) === 1) {
+        const ticket = randomToken(24);
+        await exec(env, "INSERT INTO login_tickets (token,user_id,created_at,expires_at,attempts) VALUES (?,?,?,?,0)", [
+          ticket, user.id, nowIso(), new Date(Date.now() + 5 * 60 * 1000).toISOString(),
+        ]);
+        return json({ twofa: true, ticket });
+      }
       // Session rotation: the token presented by this browser is retired and a
       // fresh one issued, so a stolen cookie cannot survive a re-login.
       const presented = readCsrfCookie(req, "nexora_session");
@@ -253,8 +263,8 @@ export const routes: Route[] = [
       const statements: Stmt[] = [];
       if (presented) statements.push({ sql: "DELETE FROM sessions WHERE token = ?", params: [presented] });
       statements.push({
-        sql: "INSERT INTO sessions (token,user_id,created_at,expires_at,last_seen_at,user_agent) VALUES (?,?,?,?,?,?)",
-        params: [token, user.id, nowIso(), expires, nowIso(), (req.headers.get("user-agent") || "").slice(0, 200)],
+        sql: "INSERT INTO sessions (token,user_id,created_at,expires_at,last_seen_at,user_agent,ip) VALUES (?,?,?,?,?,?,?)",
+        params: [token, user.id, nowIso(), expires, nowIso(), (req.headers.get("user-agent") || "").slice(0, 200), clientIp(req)],
       });
       statements.push({ sql: "UPDATE users SET last_login_at = ? WHERE id = ?", params: [nowIso(), user.id] });
       await run(env, statements);

@@ -13,6 +13,8 @@ export default function Login({ mode, onDone }: { mode: "setup" | "login"; onDon
   const [workspaceName, setWorkspaceName] = useState("NEXORA CRM");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const [ticket, setTicket] = useState("");
+  const [code, setCode] = useState("");
 
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -21,12 +23,23 @@ export default function Login({ mode, onDone }: { mode: "setup" | "login"; onDon
     try {
       if (mode === "setup") {
         await api.post("/api/auth/setup", { name, email, password, workspaceName });
+      } else if (ticket) {
+        await api.post("/api/auth/2fa", { ticket, code });
       } else {
-        await api.post("/api/auth/login", { email, password });
+        const res = await api.post<any>("/api/auth/login", { email, password });
+        if (res?.twofa) {
+          setTicket(res.ticket);
+          setBusy(false);
+          return;
+        }
       }
       onDone();
     } catch (err: any) {
-      setError(err?.status === 401 ? (locale === "ar" ? "بيانات الدخول غير صحيحة" : "Email or password is incorrect") : t("error.generic"));
+      if (err?.code === "invalid_code" || err?.code === "ticket_expired") {
+        setError(locale === "ar" ? "رمز التحقق غير صحيح" : "That verification code is not right");
+      } else {
+        setError(err?.status === 401 ? (locale === "ar" ? "بيانات الدخول غير صحيحة" : "Email or password is incorrect") : t("error.generic"));
+      }
     } finally {
       setBusy(false);
     }
@@ -104,6 +117,20 @@ export default function Login({ mode, onDone }: { mode: "setup" | "login"; onDon
                 minLength={8}
               />
             </Field>
+            {ticket ? (
+              <Field label={t("auth.twoFactorCode")}>
+                <Input
+                  value={code}
+                  onChange={(e) => setCode(e.target.value)}
+                  required
+                  autoFocus
+                  inputMode="numeric"
+                  autoComplete="one-time-code"
+                  placeholder="123456"
+                />
+                <div className="small muted" style={{ marginTop: 6 }}>{t("auth.twoFactorHint")}</div>
+              </Field>
+            ) : null}
             {error ? <div className="auth-error">{error}</div> : null}
             <Button variant="primary" type="submit" loading={busy} style={{ width: "100%", height: 42 }}>
               {mode === "setup" ? t("auth.createAccount") : busy ? t("auth.signingIn") : t("common.signIn")}

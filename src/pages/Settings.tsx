@@ -3,6 +3,7 @@ import { api } from "../api";
 import { useApp } from "../App";
 import { Button, Field, Icon, Input, Pill, Select, Spinner, Textarea, useToast } from "../ui";
 import Connections from "../Connections";
+import Security from "../Security";
 
 export default function Settings() {
   const { t, locale, boot, can, refresh } = useApp();
@@ -298,6 +299,8 @@ export default function Settings() {
       <div style={{ marginTop: 14 }}>
         <Connections canEdit={editable} />
       </div>
+
+      <Security />
 
       {boot.me?.role === "owner" ? (
         <div className="card" style={{ marginTop: 14 }}>

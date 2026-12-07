@@ -3,6 +3,7 @@ import type { Env } from "./db";
 import { HttpError, currentUser, fail, getSettings, routes } from "./api";
 import { routes2 } from "./api2";
 import { routes3 } from "./api3";
+import { routes4 } from "./api4";
 import { audit } from "./integrations";
 import { CSRF_HEADER, clientIp, readCookie, verifyMetaSignature } from "./security";
 
@@ -43,7 +44,7 @@ function match(pattern: string, pathname: string): Record<string, string> | null
 
 async function handleApi(req: Request, env: Env): Promise<Response> {
   const url = new URL(req.url);
-  const table = [...routes, ...routes2, ...routes3];
+  const table = [...routes, ...routes2, ...routes3, ...routes4];
   let rawBody = "";
   if (req.method !== "GET" && req.method !== "DELETE") {
     rawBody = await req.clone().text();
@@ -84,7 +85,12 @@ async function handleApi(req: Request, env: Env): Promise<Response> {
         req, url, env, params, user, body, query: url.searchParams,
       });
       const headers = new Headers(res.headers);
-      for (const [k, v] of Object.entries(SECURITY_HEADERS)) headers.set(k, v);
+      // A file download keeps its own locked-down CSP instead of the app's.
+      const isDownload = url.pathname.startsWith("/api/attachments/") && url.pathname.endsWith("/file");
+      for (const [k, v] of Object.entries(SECURITY_HEADERS)) {
+        if (isDownload && k === "content-security-policy") continue;
+        headers.set(k, v);
+      }
       if (req.method !== "GET" && res.status < 400 && !url.pathname.startsWith("/api/webhooks")) {
         const subject = `${req.method} ${url.pathname}`;
         await audit(env, user?.id ?? null, "api.mutation", "api", url.pathname, subject);

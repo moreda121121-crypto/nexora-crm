@@ -45,6 +45,10 @@ const SCHEMA_V2 = [
     created_at TEXT NOT NULL,
     last_login_at TEXT,
     ics_token TEXT,
+    totp_secret TEXT,
+    totp_enabled INTEGER DEFAULT 0,
+    totp_confirmed_at TEXT,
+    recovery_codes TEXT,
     is_demo INTEGER DEFAULT 0
   )`,
   `CREATE TABLE IF NOT EXISTS sessions (
@@ -53,7 +57,15 @@ const SCHEMA_V2 = [
     created_at TEXT NOT NULL,
     expires_at TEXT NOT NULL,
     last_seen_at TEXT,
-    user_agent TEXT
+    user_agent TEXT,
+    ip TEXT
+  )`,
+  `CREATE TABLE IF NOT EXISTS login_tickets (
+    token TEXT PRIMARY KEY,
+    user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    created_at TEXT NOT NULL,
+    expires_at TEXT NOT NULL,
+    attempts INTEGER DEFAULT 0
   )`,
   `CREATE TABLE IF NOT EXISTS companies (
     id TEXT PRIMARY KEY,
@@ -368,7 +380,7 @@ const SCHEMA_V2 = [
   `CREATE INDEX IF NOT EXISTS idx_users_token ON users(ics_token)`,
 ];
 
-const LATEST_VERSION = 3;
+const LATEST_VERSION = 4;
 
 // ── legacy tables (databases created before schema v2) ─────────────────────
 export const LEGACY_COLUMNS: Record<string, string[]> = {
@@ -426,6 +438,25 @@ const rebuild = (table: string, definition: string) => {
 };
 
 export const MIGRATIONS: Migration[] = [
+  {
+    version: 4,
+    name: "two_factor_and_session_metadata",
+    statements: [
+      "ALTER TABLE users ADD COLUMN totp_secret TEXT",
+      "ALTER TABLE users ADD COLUMN totp_enabled INTEGER DEFAULT 0",
+      "ALTER TABLE users ADD COLUMN totp_confirmed_at TEXT",
+      "ALTER TABLE users ADD COLUMN recovery_codes TEXT",
+      "ALTER TABLE sessions ADD COLUMN ip TEXT",
+      `CREATE TABLE IF NOT EXISTS login_tickets (
+        token TEXT PRIMARY KEY,
+        user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        created_at TEXT NOT NULL,
+        expires_at TEXT NOT NULL,
+        attempts INTEGER DEFAULT 0
+      )`,
+      "CREATE INDEX IF NOT EXISTS idx_sessions_user ON sessions(user_id)",
+    ],
+  },
   {
     version: 2,
     name: "foreign_keys_indexes_soft_delete",
@@ -677,8 +708,48 @@ export class Database {
     });
   }
 
+  // A Durable Object that was already warm when new code shipped keeps its old
+  // instance, so pending migrations are also checked on the request path.
+  private migrationsReady = false;
+  private ensureMigrations() {
+    if (this.migrationsReady) return;
+    const sql = this.ctx.storage.sql;
+    const q = (query: string) => {
+      try { return sql.exec(query).toArray() as any[]; } catch { return []; }
+    };
+    const row = q("SELECT MAX(version) AS v FROM schema_migrations")[0];
+    if (row && Number(row.v) >= LATEST_VERSION) {
+      this.migrationsReady = true;
+      return;
+    }
+    const applied = new Set(q("SELECT version FROM schema_migrations").map((r) => Number(r.version)));
+    for (const migration of MIGRATIONS) {
+      if (applied.has(migration.version)) continue;
+      try { q("PRAGMA foreign_keys = OFF"); } catch { /* ignore */ }
+      try {
+        this.ctx.storage.transactionSync(() => {
+          for (const statement of migration.statements) sql.exec(statement);
+        });
+        sql.exec(
+          "INSERT INTO schema_migrations (version, name, applied_at) VALUES (?,?,?)",
+          migration.version, migration.name, new Date().toISOString()
+        );
+      } catch (err) {
+        sql.exec(
+          "INSERT OR REPLACE INTO settings (key, value) VALUES ('migration_error', ?)",
+          `v${migration.version}: ${err instanceof Error ? err.message : String(err)}`
+        );
+        try { q("PRAGMA foreign_keys = ON"); } catch { /* ignore */ }
+        return;
+      }
+    }
+    try { q("PRAGMA foreign_keys = ON"); } catch { /* ignore */ }
+    this.migrationsReady = true;
+  }
+
   async fetch(req: Request): Promise<Response> {
     if (req.method !== "POST") return new Response("method not allowed", { status: 405 });
+    try { this.ensureMigrations(); } catch { /* surfaced through settings.migration_error */ }
     let body: { statements: Stmt[]; transaction?: boolean };
     try {
       body = await req.json();

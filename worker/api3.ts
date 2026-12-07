@@ -7,7 +7,7 @@ import {
   uid, type Ctx, type Route,
 } from "./api";
 import { audit, buildIcs, emailStatus, metaSend, metaStatus, notify, publicToken, sendEmail, toCsv } from "./integrations";
-import { clientIp, passwordProblem, rateLimit, safeFilename, uploadProblem } from "./security";
+import { ALLOWED_MIME, clientIp, passwordProblem, rateLimit, safeFilename, uploadProblem } from "./security";
 
 const invoiceTotals = (items: any[], taxRate: number, discount: number) => {
   const subtotal = items.reduce((s, i) => s + Number(i.qty || 0) * Number(i.unit_price || 0), 0);
@@ -16,6 +16,30 @@ const invoiceTotals = (items: any[], taxRate: number, discount: number) => {
 };
 
 const MAX_ATTACHMENT = 1_200_000;
+
+// Uploads are checked against a file-reputation service only when the owner has
+// saved a key for it. With no key, nothing is scanned and the report says so.
+async function scanUpload(env: Env, base64: string): Promise<"clean" | "malicious" | "unscanned" | "error"> {
+  const settings = await getSettings(env);
+  const key = settings.virustotal_key;
+  if (!key) return "unscanned";
+  try {
+    const bytes = Uint8Array.from(atob(base64), (c) => c.charCodeAt(0));
+    const digest = await crypto.subtle.digest("SHA-256", bytes);
+    const hash = Array.from(new Uint8Array(digest)).map((b) => b.toString(16).padStart(2, "0")).join("");
+    const res = await fetch(`https://www.virustotal.com/api/v3/files/${hash}`, {
+      headers: { "x-apikey": key },
+    });
+    if (res.status === 404) return "clean";
+    if (!res.ok) return "error";
+    const body: any = await res.json();
+    const stats = body?.data?.attributes?.last_analysis_stats || {};
+    return Number(stats.malicious || 0) > 0 ? "malicious" : "clean";
+  } catch {
+    return "error";
+  }
+}
+
 
 // Soft-deletable tables, keyed by the URL segment the client uses.
 const RECORD_TABLES: Record<string, string> = {
@@ -637,6 +661,8 @@ export const routes3: Route[] = [
       const mime = String(body?.mime || "application/octet-stream").toLowerCase();
       const problem = uploadProblem(mime, size, MAX_ATTACHMENT);
       if (problem) return fail(problem, problem === "file_too_large" ? 413 : 400);
+      const verdict = await scanUpload(env, data);
+      if (verdict === "malicious") return fail("file_flagged", 422);
       const id = uid("att");
       await exec(
         env,
@@ -655,11 +681,17 @@ export const routes3: Route[] = [
       const row = await one<any>(env, "SELECT * FROM attachments WHERE id = ?", [params.id]);
       if (!row) return fail("not_found", 404);
       const bytes = Uint8Array.from(atob(row.data || ""), (c) => c.charCodeAt(0));
+      // Uploaded files are never rendered inline: they are forced to download
+      // with their declared type, nosniff, and a sandboxing CSP of their own.
+      const type = String(row.mime || "application/octet-stream").toLowerCase();
+      const safeName = String(row.filename || "file").replace(/["\\\r\n]/g, "");
       return new Response(bytes, {
         status: 200,
         headers: {
-          "content-type": row.mime || "application/octet-stream",
-          "content-disposition": `attachment; filename="${row.filename.replace(/"/g, "")}"`,
+          "content-type": ALLOWED_MIME.includes(type) ? type : "application/octet-stream",
+          "content-disposition": `attachment; filename="${safeName}"; filename*=UTF-8''${encodeURIComponent(safeName)}`,
+          "x-content-type-options": "nosniff",
+          "content-security-policy": "default-src 'none'; sandbox",
           "cache-control": "no-store",
         },
       });
