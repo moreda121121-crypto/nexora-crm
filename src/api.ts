@@ -34,6 +34,19 @@ export const api = {
   patch: <T,>(path: string, body?: unknown) =>
     request<T>(path, { method: "PATCH", body: JSON.stringify(body ?? {}) }),
   del: <T,>(path: string) => request<T>(path, { method: "DELETE" }),
+  download: async (path: string, filename: string) => {
+    const res = await fetch(path, { credentials: "same-origin" });
+    if (!res.ok) throw new ApiError(`http_${res.status}`, res.status);
+    const blob = await res.blob();
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 4000);
+  },
 };
 
 export const money = (value: number | string | null | undefined, currency = "EGP", locale: Locale = "en") => {

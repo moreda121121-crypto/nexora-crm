@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useState } from "react";
 import { api, relTime } from "../api";
 import { useApp } from "../App";
-import { Avatar, Button, EmptyState, Icon, Input, Modal, Pill, Select, Spinner, Textarea, useToast } from "../ui";
+import { Avatar, Button, EmptyState, Field, Icon, Input, Modal, Pill, Select, Spinner, Textarea, useToast } from "../ui";
 
 const CHANNEL_ICON: Record<string, string> = { whatsapp: "whatsapp", instagram: "instagram", facebook: "facebook", email: "mail", call: "phone" };
 

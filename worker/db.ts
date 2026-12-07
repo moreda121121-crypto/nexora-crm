@@ -88,12 +88,36 @@ const SCHEMA = [
     id TEXT PRIMARY KEY, actor_id TEXT, kind TEXT NOT NULL, subject TEXT, entity_type TEXT,
     entity_id TEXT, created_at TEXT NOT NULL
   )`,
+  `CREATE TABLE IF NOT EXISTS attachments (
+    id TEXT PRIMARY KEY, entity_type TEXT NOT NULL, entity_id TEXT NOT NULL, filename TEXT NOT NULL,
+    mime TEXT, size INTEGER DEFAULT 0, data TEXT, uploaded_by TEXT, created_at TEXT NOT NULL, is_demo INTEGER DEFAULT 0
+  )`,
+  `CREATE TABLE IF NOT EXISTS notifications (
+    id TEXT PRIMARY KEY, user_id TEXT, kind TEXT NOT NULL, title TEXT NOT NULL, body TEXT,
+    link TEXT, read INTEGER DEFAULT 0, created_at TEXT NOT NULL, is_demo INTEGER DEFAULT 0
+  )`,
+  `CREATE TABLE IF NOT EXISTS audit (
+    id TEXT PRIMARY KEY, actor_id TEXT, action TEXT NOT NULL, entity_type TEXT, entity_id TEXT,
+    summary TEXT, created_at TEXT NOT NULL
+  )`,
+  `CREATE TABLE IF NOT EXISTS channels (
+    id TEXT PRIMARY KEY, kind TEXT NOT NULL, name TEXT NOT NULL, external_id TEXT, status TEXT DEFAULT 'pending',
+    config_json TEXT, created_at TEXT NOT NULL, is_demo INTEGER DEFAULT 0
+  )`,
+  `CREATE TABLE IF NOT EXISTS invites (
+    id TEXT PRIMARY KEY, token TEXT NOT NULL UNIQUE, email TEXT NOT NULL, name TEXT, role TEXT DEFAULT 'agent',
+    title TEXT, team_id TEXT, manager_id TEXT, invited_by TEXT, status TEXT DEFAULT 'pending',
+    created_at TEXT NOT NULL, expires_at TEXT
+  )`,
   `CREATE INDEX IF NOT EXISTS idx_contacts_rel ON contacts(relationship)`,
   `CREATE INDEX IF NOT EXISTS idx_contacts_owner ON contacts(owner_id)`,
   `CREATE INDEX IF NOT EXISTS idx_deals_stage ON deals(stage_id)`,
   `CREATE INDEX IF NOT EXISTS idx_messages_conv ON messages(conversation_id)`,
   `CREATE INDEX IF NOT EXISTS idx_tasks_assignee ON tasks(assignee_id)`,
   `CREATE INDEX IF NOT EXISTS idx_activity_created ON activity(created_at)`,
+  `CREATE INDEX IF NOT EXISTS idx_attachments_entity ON attachments(entity_type, entity_id)`,
+  `CREATE INDEX IF NOT EXISTS idx_notifications_user ON notifications(user_id, read)`,
+  `CREATE INDEX IF NOT EXISTS idx_audit_created ON audit(created_at)`,
 ];
 
 const MIGRATIONS = [
@@ -101,6 +125,12 @@ const MIGRATIONS = [
   "ALTER TABLE contacts ADD COLUMN name_ar TEXT",
   "ALTER TABLE deals ADD COLUMN won_at TEXT",
   "ALTER TABLE users ADD COLUMN quota_monthly REAL DEFAULT 0",
+  "ALTER TABLE invoices ADD COLUMN public_token TEXT",
+  "ALTER TABLE users ADD COLUMN ics_token TEXT",
+  "ALTER TABLE contacts ADD COLUMN wa_id TEXT",
+  "ALTER TABLE contacts ADD COLUMN ig_id TEXT",
+  "ALTER TABLE contacts ADD COLUMN fb_id TEXT",
+  "ALTER TABLE conversations ADD COLUMN channel_ref TEXT",
 ];
 
 export const DEFAULT_STAGES = [

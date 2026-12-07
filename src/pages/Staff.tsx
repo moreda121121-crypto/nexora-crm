@@ -17,6 +17,11 @@ export default function Staff() {
   const [form, setForm] = useState<any>({});
   const [created, setCreated] = useState<{ email: string; password: string } | null>(null);
   const [teamOpen, setTeamOpen] = useState(false);
+  const [inviteOpen, setInviteOpen] = useState(false);
+  const [inviteForm, setInviteForm] = useState<any>({ name: "", email: "", role: "agent", title: "" });
+  const [inviteResult, setInviteResult] = useState<any>(null);
+  const [inviteBusy, setInviteBusy] = useState(false);
+  const [invites, setInvites] = useState<any[]>([]);
   const [teamForm, setTeamForm] = useState<any>({});
   const [perms, setPerms] = useState<Record<string, string[]>>({});
   const [saving, setSaving] = useState(false);
@@ -32,8 +37,18 @@ export default function Staff() {
     }
   };
 
+  const loadInvites = async () => {
+    try {
+      const res = await api.get<any>("/api/invites");
+      setInvites(res.rows || []);
+    } catch {
+      setInvites([]);
+    }
+  };
+
   useEffect(() => {
     load();
+    loadInvites();
   }, []);
 
   const users = data?.users ?? [];
@@ -45,6 +60,23 @@ export default function Staff() {
     for (const u of users) (byManager[u.manager_id || "root"] ||= []).push(u);
     return byManager;
   }, [users]);
+
+  const sendInvite = async () => {
+    if (!inviteForm.email.includes("@") || !inviteForm.name.trim()) {
+      toast.push(t("error.generic"), "error");
+      return;
+    }
+    setInviteBusy(true);
+    try {
+      const res = await api.post<any>("/api/staff/invite", { ...inviteForm, origin: window.location.origin });
+      setInviteResult(res);
+      loadInvites();
+    } catch (e: any) {
+      toast.push(e.status === 409 ? t("staff.emailTaken") : t("error.generic"), "error");
+    } finally {
+      setInviteBusy(false);
+    }
+  };
 
   const openNew = () => {
     setEditing({ id: null });
@@ -130,9 +162,14 @@ export default function Staff() {
               {t("staff.addTeam")}
             </Button>
           ) : tab === "people" && can("manage_staff") ? (
-            <Button icon="plus" variant="primary" onClick={openNew}>
-              {t("staff.addStaff")}
-            </Button>
+            <>
+              <Button icon="mail" onClick={() => setInviteOpen(true)}>
+                {t("staff.invite")}
+              </Button>
+              <Button icon="plus" variant="primary" onClick={openNew}>
+                {t("staff.addStaff")}
+              </Button>
+            </>
           ) : null}
         </div>
       </div>
@@ -407,6 +444,88 @@ export default function Staff() {
           />
         </Field>
       </Modal>
+      <Modal
+        open={inviteOpen}
+        onClose={() => { setInviteOpen(false); setInviteResult(null); }}
+        title={t("staff.inviteTitle")}
+        subtitle={t("staff.inviteHint")}
+        footer={
+          <>
+            <Button onClick={() => { setInviteOpen(false); setInviteResult(null); }}>{t("common.close")}</Button>
+            {!inviteResult ? (
+              <Button variant="primary" loading={inviteBusy} onClick={sendInvite}>{t("staff.inviteSend")}</Button>
+            ) : null}
+          </>
+        }
+      >
+        {inviteResult ? (
+          <div>
+            <p className="small muted">{inviteResult.sent ? t("staff.inviteSent") : t("staff.inviteManual")}</p>
+            <div className="card" style={{ padding: 14 }}>
+              <div className="small muted">{t("staff.inviteLink")}</div>
+              <code style={{ wordBreak: "break-all", fontSize: 12 }}>{inviteResult.link}</code>
+              <Button
+                size="sm"
+                icon="copy"
+                style={{ marginTop: 8 }}
+                onClick={async () => {
+                  await navigator.clipboard.writeText(inviteResult.link);
+                  toast.push(t("common.copied"));
+                }}
+              >
+                {t("common.copy")}
+              </Button>
+            </div>
+          </div>
+        ) : (
+          <div className="form-grid">
+            <Field label={t("staff.name")}>
+              <Input value={inviteForm.name} onChange={(e) => setInviteForm({ ...inviteForm, name: e.target.value })} />
+            </Field>
+            <Field label={t("common.email")}>
+              <Input type="email" value={inviteForm.email} onChange={(e) => setInviteForm({ ...inviteForm, email: e.target.value })} />
+            </Field>
+            <Field label={t("staff.role")}>
+              <Select
+                value={inviteForm.role}
+                onChange={(e) => setInviteForm({ ...inviteForm, role: e.target.value })}
+                options={["admin", "manager", "agent", "viewer"].map((r) => ({ value: r, label: t(`staff.${r}`) }))}
+              />
+            </Field>
+            <Field label={t("staff.jobTitle")}>
+              <Input value={inviteForm.title} onChange={(e) => setInviteForm({ ...inviteForm, title: e.target.value })} />
+            </Field>
+          </div>
+        )}
+      </Modal>
+
+      {invites.filter((i) => i.status === "pending").length > 0 ? (
+        <div className="card" style={{ marginTop: 14 }}>
+          <div className="card-head">
+            <div className="card-title">{t("staff.pendingInvites")}</div>
+          </div>
+          <div className="stack" style={{ gap: 0 }}>
+            {invites.filter((i) => i.status === "pending").map((i) => (
+              <div key={i.id} className="spread" style={{ padding: "8px 0", borderTop: "1px solid var(--line)" }}>
+                <span className="small">
+                  {i.name} · <span className="muted">{i.email}</span> · {i.role}
+                </span>
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  icon="trash"
+                  onClick={async () => {
+                    await api.del(`/api/invites/${i.id}`);
+                    loadInvites();
+                  }}
+                >
+                  {t("common.cancel")}
+                </Button>
+              </div>
+            ))}
+          </div>
+        </div>
+      ) : null}
     </>
   );
 }

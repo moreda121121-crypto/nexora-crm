@@ -94,6 +94,9 @@ fetch("${endpoint}", {
           </p>
         </div>
         <div className="page-actions">
+          <Button icon="download" onClick={() => api.download("/api/export/orders.csv", "orders.csv")}>
+            {t("common.exportCsv")}
+          </Button>
           <Button icon="store" onClick={() => window.open("/store", "_blank")}>
             {t("orders.openStorefront")}
           </Button>
@@ -191,8 +194,7 @@ fetch("${endpoint}", {
             ) : null}
             {detail ? (
               <ConfirmButton
-                title={t("orders.delete")}
-                body={t("orders.deleteConfirm")}
+                title={t("orders.deleteConfirm")}
                 confirmLabel={t("orders.delete")}
                 cancelLabel={t("common.cancel")}
                 onConfirm={() => deleteOrder(detail.id)}

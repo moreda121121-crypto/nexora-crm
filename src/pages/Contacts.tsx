@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useState } from "react";
 import { api, fmtDate, money, num } from "../api";
 import { useApp } from "../App";
+import Attachments from "../Attachments";
 import { Avatar, Button, EmptyState, Field, Icon, IconButton, Input, Modal, Pill, Select, Spinner, Textarea, useToast } from "../ui";
 
 type Col = { key: string; labelKey: string; always?: boolean };
@@ -192,7 +193,10 @@ export default function Contacts() {
           <p className="page-sub">{t("contacts.subtitle")}</p>
         </div>
         <div className="page-actions">
-          <Button icon="download" onClick={() => setImportOpen(true)}>
+          <Button icon="download" onClick={() => api.download("/api/export/contacts.csv", "contacts.csv")}>
+            {t("common.exportCsv")}
+          </Button>
+          <Button icon="upload" onClick={() => setImportOpen(true)}>
             {t("contacts.importContacts")}
           </Button>
           <Button icon="plus" variant="primary" onClick={openNew}>
@@ -479,6 +483,11 @@ export default function Contacts() {
             <Textarea value={form.notes || ""} onChange={(e) => setForm({ ...form, notes: e.target.value })} />
           </Field>
         </div>
+        {editing?.id ? (
+          <div style={{ marginTop: 16, borderTop: "1px solid var(--line)", paddingTop: 14 }}>
+            <Attachments entityType="contact" entityId={editing.id} title={t("attachments.title")} hint={t("attachments.hint")} />
+          </div>
+        ) : null}
       </Modal>
 
       {/* import modal */}

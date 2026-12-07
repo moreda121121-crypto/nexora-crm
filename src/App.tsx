@@ -17,6 +17,8 @@ import Staff from "./pages/Staff";
 import Profile from "./pages/Profile";
 import Settings from "./pages/Settings";
 import Storefront from "./pages/Storefront";
+import InvoicePublic from "./pages/InvoicePublic";
+import InviteAccept from "./pages/InviteAccept";
 
 export type Boot = {
   me: any;
@@ -130,6 +132,26 @@ export default function App() {
     return <InvoicePrint id={printId} />;
   }
 
+  // public invoice link (no auth)
+  if (path.startsWith("/i/")) {
+    const token = path.split("/i/")[1]?.split("?")[0] ?? "";
+    return (
+      <ToastHost>
+        <InvoicePublic token={token} />
+      </ToastHost>
+    );
+  }
+
+  // invitation acceptance (no auth)
+  if (path.startsWith("/invite/")) {
+    const token = path.split("/invite/")[1]?.split("?")[0] ?? "";
+    return (
+      <ToastHost>
+        <InviteAccept token={token} />
+      </ToastHost>
+    );
+  }
+
   // public storefront route (no auth)
   if (path.startsWith("/store")) {
     return (
@@ -177,6 +199,74 @@ export default function App() {
         <Shell boot={boot} locale={locale} setLocale={setLocale} path={path} navigate={navigate} t={t} can={can} />
       </ToastHost>
     </Ctx.Provider>
+  );
+}
+
+function NotificationsBell({ navigate, t }: { navigate: (p: string) => void; t: (k: string) => string }) {
+  const [open, setOpen] = useState(false);
+  const [data, setData] = useState<{ rows: any[]; counts: { unread: number } }>({ rows: [], counts: { unread: 0 } });
+  const ref = useClickOutside<HTMLDivElement>(() => setOpen(false));
+
+  const load = useCallback(() => {
+    api.get<any>("/api/notifications").then(setData).catch(() => {});
+  }, []);
+
+  useEffect(() => {
+    load();
+    const timer = setInterval(load, 60000);
+    return () => clearInterval(timer);
+  }, [load]);
+
+  const openItem = async (row: any) => {
+    try {
+      await api.post("/api/notifications/read", { id: row.id });
+    } catch {
+      /* ignore */
+    }
+    setOpen(false);
+    load();
+    if (row.link) navigate(row.link);
+  };
+
+  return (
+    <div className="bell-wrap" ref={ref}>
+      <button className="icon-btn bell" aria-label={t("nav.notifications")} onClick={() => { setOpen((v) => !v); load(); }}>
+        <Icon name="bell" size={17} />
+        {data.counts?.unread > 0 ? <i /> : null}
+      </button>
+      {open ? (
+        <div className="notif-menu">
+          <div className="notif-head">
+            <strong>{t("nav.notifications")}</strong>
+            {data.counts?.unread ? (
+              <button
+                className="linkish small"
+                onClick={async () => {
+                  await api.post("/api/notifications/read", {});
+                  load();
+                }}
+              >
+                {t("notifications.markAll")}
+              </button>
+            ) : null}
+          </div>
+          {data.rows?.length ? (
+            data.rows.slice(0, 12).map((row) => (
+              <button key={row.id} className={`notif-item ${row.read ? "" : "unread"}`} onClick={() => openItem(row)}>
+                <span className="notif-dot" />
+                <span>
+                  <strong>{row.title}</strong>
+                  {row.body ? <em>{row.body}</em> : null}
+                  <small>{new Date(row.created_at).toLocaleString(undefined, { day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit" })}</small>
+                </span>
+              </button>
+            ))
+          ) : (
+            <div className="notif-empty">{t("notifications.empty")}</div>
+          )}
+        </div>
+      ) : null}
+    </div>
   );
 }
 
@@ -295,10 +385,7 @@ function Shell({
               <span>/</span>
               <button className={locale === "ar" ? "active" : ""} onClick={() => setLocale("ar")}>العربية</button>
             </div>
-            <button className="icon-btn bell" aria-label="Notifications">
-              <Icon name="bell" size={17} />
-              {counts.unread > 0 ? <i /> : null}
-            </button>
+            <NotificationsBell navigate={navigate} t={t} />
           </div>
         </header>
 

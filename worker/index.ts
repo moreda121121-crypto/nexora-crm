@@ -2,6 +2,8 @@ import { Database } from "./db";
 import type { Env } from "./db";
 import { HttpError, currentUser, fail, routes } from "./api";
 import { routes2 } from "./api2";
+import { routes3 } from "./api3";
+import { audit } from "./integrations";
 
 export { Database };
 
@@ -23,7 +25,7 @@ function match(pattern: string, pathname: string): Record<string, string> | null
 
 async function handleApi(req: Request, env: Env): Promise<Response> {
   const url = new URL(req.url);
-  const table = [...routes, ...routes2];
+  const table = [...routes, ...routes2, ...routes3];
   let pathMatched = false;
   for (const route of table) {
     if (route.method !== req.method) continue;
@@ -45,6 +47,10 @@ async function handleApi(req: Request, env: Env): Promise<Response> {
       });
       const headers = new Headers(res.headers);
       for (const [k, v] of Object.entries(NOINDEX)) headers.set(k, v);
+      if (req.method !== "GET" && res.status < 400 && !url.pathname.startsWith("/api/webhooks")) {
+        const subject = `${req.method} ${url.pathname}`;
+        await audit(env, user?.id ?? null, "api.mutation", "api", url.pathname, subject);
+      }
       return new Response(res.body, { status: res.status, headers });
     } catch (err) {
       if (err instanceof HttpError) return fail(err.message, err.status);

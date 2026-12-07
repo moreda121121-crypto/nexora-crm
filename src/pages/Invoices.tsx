@@ -2,6 +2,8 @@ import React, { useEffect, useState } from "react";
 import { api, fmtDate, isoDay, money } from "../api";
 import { useApp } from "../App";
 import { Button, EmptyState, Field, Icon, Input, Logo, Modal, Pill, Select, Spinner, Textarea, useToast } from "../ui";
+import Attachments from "../Attachments";
+import { downloadInvoicePdf } from "../pdf";
 
 const STATUS_TONE: Record<string, string> = { draft: "soft", sent: "warn", paid: "ok", void: "danger" };
 
@@ -12,6 +14,9 @@ export default function Invoices({ id }: { id?: string }) {
   const [detail, setDetail] = useState<any>(null);
   const [loading, setLoading] = useState(true);
   const [creating, setCreating] = useState(false);
+  const [pdfBusy, setPdfBusy] = useState(false);
+  const [shareBusy, setShareBusy] = useState(false);
+  const [sendBusy, setSendBusy] = useState(false);
   const [contacts, setContacts] = useState<any[]>([]);
   const [form, setForm] = useState<any>({
     currency: currency,
@@ -69,6 +74,55 @@ export default function Invoices({ id }: { id?: string }) {
     }
   };
 
+  const exportPdf = async (payload: any) => {
+    if (!payload?.invoice) return;
+    setPdfBusy(true);
+    try {
+      await downloadInvoicePdf(payload);
+      toast.push(t("invoices.pdfReady"));
+    } catch {
+      toast.push(t("error.generic"), "error");
+    } finally {
+      setPdfBusy(false);
+    }
+  };
+
+  const shareLink = async (invoiceId: string) => {
+    setShareBusy(true);
+    try {
+      const res = await api.post<any>(`/api/invoices/${invoiceId}/share`);
+      const url = `${window.location.origin}${res.path}`;
+      try {
+        await navigator.clipboard.writeText(url);
+        toast.push(t("invoices.linkCopied"));
+      } catch {
+        window.prompt(t("invoices.shareLink"), url);
+      }
+    } catch (e: any) {
+      toast.push(e.status === 403 ? t("error.forbidden") : t("error.generic"), "error");
+    } finally {
+      setShareBusy(false);
+    }
+  };
+
+  const sendInvoice = async (invoiceId: string) => {
+    setSendBusy(true);
+    try {
+      const res = await api.post<any>(`/api/invoices/${invoiceId}/send`, { origin: window.location.origin });
+      if (res.sent) {
+        toast.push(t("invoices.emailSent"));
+        await load();
+        api.get<any>(`/api/invoices/${invoiceId}`).then(setDetail).catch(() => {});
+      } else {
+        toast.push(res.reason === "email_not_configured" ? t("invoices.emailOff") : `${t("error.generic")} (${res.reason})`, "error");
+      }
+    } catch (e: any) {
+      toast.push(e.status === 403 ? t("error.forbidden") : t("error.generic"), "error");
+    } finally {
+      setSendBusy(false);
+    }
+  };
+
   const print = (invoiceId: string, format: "a4" | "thermal") => {
     window.open(`/print/invoice/${invoiceId}?format=${format}&auto=1`, "_blank", "width=900,height=1000");
   };
@@ -100,6 +154,15 @@ export default function Invoices({ id }: { id?: string }) {
                 {t("invoices.markPaid")}
               </Button>
             ) : null}
+            <Button icon="download" loading={pdfBusy} onClick={() => exportPdf(detail)}>
+              {t("invoices.downloadPdf")}
+            </Button>
+            <Button icon="link" loading={shareBusy} onClick={() => shareLink(invoice.id)}>
+              {t("invoices.shareLink")}
+            </Button>
+            <Button icon="mail" loading={sendBusy} onClick={() => sendInvoice(invoice.id)}>
+              {t("invoices.sendEmail")}
+            </Button>
             <Button icon="printer" onClick={() => print(invoice.id, "a4")}>
               {t("invoices.printA4")}
             </Button>
@@ -204,6 +267,10 @@ export default function Invoices({ id }: { id?: string }) {
             </div>
           ) : null}
         </div>
+
+        <div className="card" style={{ marginTop: 14 }}>
+          <Attachments entityType="invoice" entityId={invoice.id} title={t("attachments.title")} hint={t("attachments.hint")} />
+        </div>
       </>
     );
   }
@@ -222,6 +289,9 @@ export default function Invoices({ id }: { id?: string }) {
           </p>
         </div>
         <div className="page-actions">
+          <Button icon="download" onClick={() => api.download("/api/export/invoices.csv", "invoices.csv")}>
+            {t("common.exportCsv")}
+          </Button>
           {can("manage_finance") ? (
             <Button icon="plus" variant="primary" onClick={() => setCreating(true)}>
               {t("invoices.new")}

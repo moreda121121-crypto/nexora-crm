@@ -8,6 +8,7 @@ export default function CalendarPage() {
   const toast = useToast();
   const [cursor, setCursor] = useState(() => new Date());
   const [events, setEvents] = useState<any[]>([]);
+  const [feedBusy, setFeedBusy] = useState(false);
   const [loading, setLoading] = useState(true);
   const [editing, setEditing] = useState<any>(null);
   const [form, setForm] = useState<any>({});
@@ -59,6 +60,24 @@ export default function CalendarPage() {
     return map;
   }, [events]);
 
+  const copyFeed = async () => {
+    setFeedBusy(true);
+    try {
+      const res = await api.get<any>("/api/calendar/feed");
+      const url = `${window.location.origin}${res.path}`;
+      try {
+        await navigator.clipboard.writeText(url);
+        toast.push(t("calendar.feedCopied"));
+      } catch {
+        window.prompt(t("calendar.subscribe"), url);
+      }
+    } catch {
+      toast.push(t("error.generic"), "error");
+    } finally {
+      setFeedBusy(false);
+    }
+  };
+
   const openNew = (day?: Date) => {
     const d = day ?? new Date();
     const start = new Date(d);
@@ -100,6 +119,9 @@ export default function CalendarPage() {
           <p className="page-sub">{t("calendar.subtitle")}</p>
         </div>
         <div className="page-actions">
+          <Button icon="link" loading={feedBusy} onClick={copyFeed}>
+            {t("calendar.subscribe")}
+          </Button>
           <Button icon="plus" variant="primary" onClick={() => openNew()}>
             {t("calendar.add")}
           </Button>
@@ -172,6 +194,11 @@ export default function CalendarPage() {
                 }}
               >
                 {t("common.delete")}
+              </Button>
+            ) : null}
+            {editing?.id ? (
+              <Button icon="download" onClick={() => window.open(`/api/events/${editing.id}.ics`, "_blank")}>
+                {t("calendar.exportIcs")}
               </Button>
             ) : null}
             <Button onClick={() => setEditing(null)}>{t("common.cancel")}</Button>

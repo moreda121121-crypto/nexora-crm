@@ -4,6 +4,7 @@ import {
   all, can, exec, fail, getSettings, hashPassword, json, nowIso, one, permissionsFor,
   requireUser, run, uid, type Ctx, type Route,
 } from "./api";
+import { notify } from "./integrations";
 
 const log = (env: Env, actorId: string | null, kind: string, subject: string, type = "", id = "") =>
   exec(env, "INSERT INTO activity (id,actor_id,kind,subject,entity_type,entity_id,created_at) VALUES (?,?,?,?,?,?,?)", [
@@ -688,6 +689,7 @@ export const routes2: Route[] = [
         params: [uid("act"), null, "order", `new website order ${number} from ${customerName}`, "order", orderId, nowIso()],
       });
       await run(env, statements);
+      await notify(env, null, "order", `New website order ${number}`, `${customerName} · ${settings.storefront_currency} ${total}`, "/orders");
       return json({ ok: true, order_number: number, total }, 201);
     },
   },

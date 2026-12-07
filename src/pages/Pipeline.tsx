@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { api, fmtDate, money } from "../api";
 import { useApp } from "../App";
+import Attachments from "../Attachments";
 import { Avatar, Button, Field, Icon, IconButton, Input, Modal, Select, Spinner, Textarea, useToast } from "../ui";
 
 export default function Pipeline() {
@@ -90,6 +91,9 @@ export default function Pipeline() {
           </p>
         </div>
         <div className="page-actions">
+          <Button icon="download" onClick={() => api.download("/api/export/deals.csv", "deals.csv")}>
+            {t("common.exportCsv")}
+          </Button>
           <Select
             value={owner}
             onChange={(e) => setOwner(e.target.value)}
@@ -239,6 +243,11 @@ export default function Pipeline() {
             <Textarea value={form.notes || ""} onChange={(e) => setForm({ ...form, notes: e.target.value })} />
           </Field>
         </div>
+        {editing?.id ? (
+          <div style={{ marginTop: 16, borderTop: "1px solid var(--line)", paddingTop: 14 }}>
+            <Attachments entityType="deal" entityId={editing.id} title={t("attachments.title")} hint={t("attachments.hint")} />
+          </div>
+        ) : null}
       </Modal>
     </>
   );

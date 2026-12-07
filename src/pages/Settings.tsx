@@ -2,6 +2,7 @@ import React, { useEffect, useState } from "react";
 import { api } from "../api";
 import { useApp } from "../App";
 import { Button, Field, Icon, Input, Pill, Select, Spinner, Textarea, useToast } from "../ui";
+import Connections from "../Connections";
 
 export default function Settings() {
   const { t, locale, boot, can, refresh } = useApp();
@@ -11,12 +12,16 @@ export default function Settings() {
   const [saving, setSaving] = useState(false);
   const [demoBusy, setDemoBusy] = useState(false);
   const [products, setProducts] = useState("");
+  const [integrations, setIntegrations] = useState<any>(null);
+  const [auditRows, setAuditRows] = useState<any[]>([]);
 
   const load = async () => {
     setLoading(true);
     try {
       const res = await api.get<any>("/api/settings");
       setSettings(res.settings);
+      api.get<any>("/api/integrations").then(setIntegrations).catch(() => {});
+      api.get<any>("/api/audit?limit=40").then((a) => setAuditRows(a.rows || [])).catch(() => {});
       const list = JSON.parse(res.settings.storefront_products || "[]");
       setProducts(list.map((p: any) => `${p.name} | ${p.price} | ${p.desc || ""}`).join("\n"));
     } finally {
@@ -31,6 +36,13 @@ export default function Settings() {
   if (loading || !settings) return <Spinner label={t("common.loading")} />;
 
   const editable = can("manage_settings");
+  const channelRows = [
+    { key: "whatsapp", label: "WhatsApp Business", connected: !!integrations?.meta?.whatsapp?.has_token },
+    { key: "instagram", label: "Instagram DMs", connected: !!integrations?.meta?.instagram?.has_token },
+    { key: "facebook", label: "Facebook Messenger", connected: !!integrations?.meta?.facebook?.has_token },
+    { key: "email", label: "Email sending", connected: !!integrations?.email?.configured },
+    { key: "orders", label: "Website orders API", connected: true },
+  ];
 
   const save = async () => {
     setSaving(true);
@@ -82,14 +94,6 @@ export default function Settings() {
       setDemoBusy(false);
     }
   };
-
-  const channels = [
-    { key: "whatsapp", label: "WhatsApp Business", connected: false },
-    { key: "instagram", label: "Instagram DMs", connected: false },
-    { key: "facebook", label: "Facebook Messenger", connected: false },
-    { key: "email", label: "Email (IMAP/SMTP)", connected: false },
-    { key: "orders", label: "Website orders API", connected: true },
-  ];
 
   return (
     <>
@@ -231,7 +235,7 @@ export default function Settings() {
             </div>
           </div>
           <div className="stack" style={{ gap: 0 }}>
-            {channels.map((c) => (
+            {channelRows.map((c) => (
               <div key={c.key} className="spread" style={{ padding: "9px 0", borderBottom: "1px solid var(--line)" }}>
                 <span style={{ fontSize: 12.5 }}>{c.label}</span>
                 <Pill tone={c.connected ? "ok" : "soft"}>
@@ -241,9 +245,40 @@ export default function Settings() {
             ))}
           </div>
           <p className="small muted" style={{ marginTop: 12 }}>
-            {t("conversations.channelsHint")}
+            {t("settings.integrationsHint")}
           </p>
         </div>
+      </div>
+
+      <div style={{ marginTop: 14 }}>
+        <Connections canEdit={editable} />
+      </div>
+
+      <div className="card" style={{ marginTop: 14 }}>
+        <div className="card-head">
+          <div>
+            <div className="card-title">{t("settings.auditTitle")}</div>
+            <div className="card-sub">{t("settings.auditHint")}</div>
+          </div>
+          <Pill tone="soft">{auditRows.length}</Pill>
+        </div>
+        {auditRows.length === 0 ? (
+          <p className="small muted">{t("settings.auditEmpty")}</p>
+        ) : (
+          <div className="stack" style={{ gap: 0 }}>
+            {auditRows.slice(0, 20).map((row) => (
+              <div key={row.id} className="spread" style={{ padding: "7px 0", borderTop: "1px solid var(--line)", gap: 12 }}>
+                <span className="small" style={{ display: "flex", gap: 8, alignItems: "center" }}>
+                  <span className="audit-action">{row.action}</span>
+                  <span className="muted">{row.summary}</span>
+                </span>
+                <span className="small muted" style={{ whiteSpace: "nowrap" }}>
+                  {row.actor_name || "system"} · {new Date(row.created_at).toLocaleString(undefined, { day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit" })}
+                </span>
+              </div>
+            ))}
+          </div>
+        )}
       </div>
     </>
   );
