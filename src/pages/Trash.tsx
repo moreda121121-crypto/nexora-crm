@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { api } from "../api";
 import { useApp } from "../App";
-import { Button, EmptyState, Pill, Spinner, useToast } from "../ui";
+import { Button, EmptyState, Modal, Pill, Spinner, useToast } from "../ui";
 
 const ENTITY_LABEL: Record<string, string> = {
   contacts: "contacts",
@@ -18,6 +18,7 @@ const ENTITY_LABEL: Record<string, string> = {
 export default function Trash() {
   const { t, boot, can, refresh } = useApp();
   const toast = useToast();
+  const [confirmRow, setConfirmRow] = useState<any>(null);
   const [rows, setRows] = useState<any[] | null>(null);
   const [busy, setBusy] = useState<string>("");
   const isOwner = boot.me?.role === "owner";
@@ -48,7 +49,6 @@ export default function Trash() {
   };
 
   const destroy = async (row: any) => {
-    if (!window.confirm(t("trash.confirmHard"))) return;
     setBusy(row.entity + row.id);
     try {
       await api.del(`/api/records/${row.entity}/${row.id}/hard`);
@@ -104,7 +104,7 @@ export default function Trash() {
                         </Button>
                       ) : null}
                       {isOwner ? (
-                        <Button icon="trash" variant="ghost" loading={busy === row.entity + row.id} onClick={() => destroy(row)}>
+                        <Button icon="trash" variant="ghost" loading={busy === row.entity + row.id} onClick={() => setConfirmRow(row)}>
                           {t("trash.deleteForever")}
                         </Button>
                       ) : null}
@@ -116,6 +116,32 @@ export default function Trash() {
           </table>
         )}
       </div>
+
+      <Modal
+        open={!!confirmRow}
+        onClose={() => setConfirmRow(null)}
+        title={t("trash.confirmHard")}
+        width={440}
+        footer={
+          <>
+            <Button onClick={() => setConfirmRow(null)}>{t("common.cancel")}</Button>
+            <Button
+              variant="danger"
+              onClick={() => {
+                const row = confirmRow;
+                setConfirmRow(null);
+                if (row) destroy(row);
+              }}
+            >
+              {t("trash.deleteForever")}
+            </Button>
+          </>
+        }
+      >
+        <p className="muted">
+          {confirmRow?.label || confirmRow?.id} — {t("trash.confirmHard")}
+        </p>
+      </Modal>
     </>
   );
 }
