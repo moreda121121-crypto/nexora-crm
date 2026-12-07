@@ -101,7 +101,7 @@ export default function Settings() {
     }
   };
 
-  const loadSnapshots = async () => {
+  async function loadSnapshots() {
     try {
       const res = await api.get<any>("/api/backups");
       setSnapshots(res);
@@ -109,7 +109,7 @@ export default function Settings() {
     } catch {
       setSnapshots({ rows: [] });
     }
-  };
+  }
 
   const runBackup = async (kind: string) => {
     setBackupBusy(true);
