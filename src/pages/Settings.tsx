@@ -86,6 +86,21 @@ export default function Settings() {
     }
   };
 
+  const reset = async () => {
+    if (!window.confirm(t("settings.resetDemoConfirm"))) return;
+    setDemoBusy(true);
+    try {
+      await api.post("/api/demo/reset");
+      await refresh();
+      toast.push(t("settings.save"));
+      window.location.reload();
+    } catch (e: any) {
+      toast.push(e.status === 403 ? t("error.forbidden") : t("error.generic"), "error");
+    } finally {
+      setDemoBusy(false);
+    }
+  };
+
   const clear = async () => {
     if (!window.confirm(t("settings.removeDemoConfirm"))) return;
     setDemoBusy(true);
@@ -271,9 +286,14 @@ export default function Settings() {
                 {t("settings.loadDemo")}
               </Button>
             ) : (
-              <Button variant="secondary" icon="trash" loading={demoBusy} onClick={clear} disabled={!editable} style={{ color: "var(--danger)" }}>
-                {t("settings.removeDemo")}
-              </Button>
+              <>
+                <Button variant="secondary" icon="refresh" loading={demoBusy} onClick={reset} disabled={!editable}>
+                  {t("settings.resetDemo")}
+                </Button>
+                <Button variant="secondary" icon="trash" loading={demoBusy} onClick={clear} disabled={!editable} style={{ color: "var(--danger)" }}>
+                  {t("settings.removeDemo")}
+                </Button>
+              </>
             )}
           </div>
         </div>

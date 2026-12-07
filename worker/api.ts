@@ -874,6 +874,20 @@ export const routes: Route[] = [
     },
   },
   {
+    method: "POST",
+    path: "/api/demo/reset",
+    handler: async ({ env, user }) => {
+      requireUser({ env, user } as Ctx);
+      if (!(await can(env, user, "manage_settings"))) return fail("forbidden", 403);
+      // One click for the owner after visitors have poked at the public demo:
+      // wipe the synthetic rows and put a fresh set back.
+      const demoHash = await hashPassword("NexoraDemo1");
+      await run(env, clearSeed());
+      await run(env, buildSeed(user.id, demoHash));
+      return json({ ok: true });
+    },
+  },
+  {
     method: "DELETE",
     path: "/api/demo",
     handler: async ({ env, user }) => {

@@ -75,6 +75,17 @@ async function handleApi(req: Request, env: Env): Promise<Response> {
       // /api/session resolves the session itself inside its single batched
       // round trip; looking it up here first would double the cost.
       const user = url.pathname === "/api/session" ? null : await currentUser(env, req);
+      // The public demo account is read-only at the API, not just in the UI:
+      // a visitor with the shared demo password cannot change or delete data.
+      if (
+        user &&
+        user.role === "viewer" &&
+        req.method !== "GET" &&
+        req.method !== "HEAD" &&
+        url.pathname !== "/api/auth/logout"
+      ) {
+        return fail("read_only_demo_account", 403);
+      }
       if (user && req.method !== "GET" && req.method !== "HEAD" && !CSRF_EXEMPT.some((p) => url.pathname.startsWith(p))) {
         const cookieToken = readCookie(req, "nx_csrf");
         const headerToken = req.headers.get(CSRF_HEADER);
