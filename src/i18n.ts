@@ -17,6 +17,7 @@ const en = {
     profile: "My profile",
     settings: "Settings",
     trash: "Trash",
+    menu: "Open menu",
     search: "Search anything",
     notifications: "Notifications",
   },
@@ -654,6 +655,7 @@ const en = {
     addFailed: "Could not add the channel",
   },
   storefront: {
+    empty: "No products published yet.",
     shop: "Shop",
     products: "Products",
     cart: "Cart",
@@ -704,6 +706,7 @@ const ar: Dict = {
     profile: "ملفي",
     settings: "الإعدادات",
     trash: "المحذوفات",
+    menu: "فتح القائمة",
     search: "ابحث عن أي شيء",
     notifications: "الإشعارات",
   },
@@ -1341,6 +1344,7 @@ const ar: Dict = {
     addFailed: "لم تتم إضافة القناة",
   },
   storefront: {
+    empty: "لا توجد منتجات منشورة بعد.",
     shop: "المتجر",
     products: "المنتجات",
     cart: "السلة",

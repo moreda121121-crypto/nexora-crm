@@ -337,8 +337,11 @@ export const routes: Route[] = [
       requireUser({ env, user } as Ctx);
       const monthStart = new Date();
       monthStart.setUTCDate(1); monthStart.setUTCHours(0, 0, 0, 0);
-      const [totals, pipeline, trend, activity, tasks, events, conv] = await Promise.all([
-        one<any>(env, `SELECT
+      // One round trip to the Durable Object instead of seven: the overview is
+      // the first screen, so its latency is the app's first impression.
+      const results = await run(env, [
+        {
+          sql: `SELECT
             (SELECT COUNT(*) FROM contacts) AS contacts,
             (SELECT COUNT(*) FROM contacts WHERE relationship = 'customer') AS customers,
             (SELECT COUNT(*) FROM contacts WHERE relationship = 'prospect') AS prospects,
@@ -353,24 +356,45 @@ export const routes: Route[] = [
             (SELECT COUNT(*) FROM deals WHERE stage_id = 'lost') AS lost_count,
             (SELECT COUNT(*) FROM invoices WHERE status = 'paid') AS invoices_paid,
             (SELECT COALESCE(SUM(i.qty * i.unit_price),0) FROM invoice_items i JOIN invoices v ON v.id = i.invoice_id WHERE v.status = 'paid') AS revenue_paid,
-            (SELECT COALESCE(SUM(i.qty * i.unit_price),0) FROM invoice_items i JOIN invoices v ON v.id = i.invoice_id WHERE v.status = 'sent') AS revenue_outstanding
-        `, [monthStart.toISOString(), new Date().toISOString().slice(0, 10), monthStart.toISOString()]),
-        all(env, `SELECT s.key, s.name_en, s.name_ar, s.color, s.probability,
+            (SELECT COALESCE(SUM(i.qty * i.unit_price),0) FROM invoice_items i JOIN invoices v ON v.id = i.invoice_id WHERE v.status = 'sent') AS revenue_outstanding`,
+          params: [monthStart.toISOString(), new Date().toISOString().slice(0, 10), monthStart.toISOString()],
+        },
+        {
+          sql: `SELECT s.key, s.name_en, s.name_ar, s.color, s.probability,
                    COUNT(d.id) AS count, COALESCE(SUM(d.value),0) AS value
                   FROM stages s LEFT JOIN deals d ON d.stage_id = s.key
-                  GROUP BY s.key ORDER BY s.position`),
-        all(env, `SELECT substr(created_at,1,7) AS month, COUNT(*) AS contacts FROM contacts
-                  WHERE deleted_at IS NULL GROUP BY month ORDER BY month DESC LIMIT 6`),
-        all(env, `SELECT a.*, u.name AS actor_name, u.hue AS actor_hue FROM activity a
-                  LEFT JOIN users u ON u.id = a.actor_id ORDER BY a.created_at DESC LIMIT 12`),
-        all(env, `SELECT t.*, c.name AS contact_name, u.name AS assignee_name FROM tasks t
+                  GROUP BY s.key ORDER BY s.position`,
+        },
+        {
+          sql: `SELECT substr(created_at,1,7) AS month, COUNT(*) AS contacts FROM contacts
+                  WHERE deleted_at IS NULL GROUP BY month ORDER BY month DESC LIMIT 6`,
+        },
+        {
+          sql: `SELECT a.*, u.name AS actor_name, u.hue AS actor_hue FROM activity a
+                  LEFT JOIN users u ON u.id = a.actor_id ORDER BY a.created_at DESC LIMIT 12`,
+        },
+        {
+          sql: `SELECT t.*, c.name AS contact_name, u.name AS assignee_name FROM tasks t
                   LEFT JOIN contacts c ON c.id = t.contact_id LEFT JOIN users u ON u.id = t.assignee_id
-                  WHERE t.status = 'open' AND t.deleted_at IS NULL ORDER BY t.due_date LIMIT 6`),
-        all(env, `SELECT e.*, c.name AS contact_name FROM events e LEFT JOIN contacts c ON c.id = e.contact_id
-                  WHERE e.start_at >= ? AND e.deleted_at IS NULL ORDER BY e.start_at LIMIT 5`, [new Date(Date.now() - 3600_000).toISOString()]),
-        one<any>(env, `SELECT (SELECT COUNT(*) FROM conversations WHERE unread > 0) AS unread,
-                       (SELECT COUNT(*) FROM conversations WHERE status != 'closed') AS open_conversations`),
-      ]);
+                  WHERE t.status = 'open' AND t.deleted_at IS NULL ORDER BY t.due_date LIMIT 6`,
+        },
+        {
+          sql: `SELECT e.*, c.name AS contact_name FROM events e LEFT JOIN contacts c ON c.id = e.contact_id
+                  WHERE e.start_at >= ? AND e.deleted_at IS NULL ORDER BY e.start_at LIMIT 5`,
+          params: [new Date(Date.now() - 3600_000).toISOString()],
+        },
+        {
+          sql: `SELECT (SELECT COUNT(*) FROM conversations WHERE unread > 0) AS unread,
+                       (SELECT COUNT(*) FROM conversations WHERE status != 'closed') AS open_conversations`,
+        },
+      ], false);
+      const totals = (results[0] && results[0][0]) || {};
+      const pipeline = results[1] || [];
+      const trend = results[2] || [];
+      const activity = results[3] || [];
+      const tasks = results[4] || [];
+      const events = results[5] || [];
+      const conv = (results[6] && results[6][0]) || null;
       const wonRate = totals.won_count + totals.lost_count > 0
         ? Math.round((totals.won_count / (totals.won_count + totals.lost_count)) * 100) : 0;
       return json({

@@ -1,22 +1,22 @@
-import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from "react";
+import React, { Suspense, createContext, lazy, useCallback, useContext, useEffect, useMemo, useState } from "react";
 import { api } from "./api";
 import { isRtl, translate, type Locale } from "./i18n";
 import { Avatar, Button, Icon, Logo, Spinner, ToastHost, useClickOutside } from "./ui";
 import Login from "./pages/Login";
 import Overview from "./pages/Overview";
-import Contacts from "./pages/Contacts";
-import Leads from "./pages/Leads";
-import Pipeline from "./pages/Pipeline";
-import Conversations from "./pages/Conversations";
-import Tasks from "./pages/Tasks";
-import CalendarPage from "./pages/Calendar";
-import Invoices from "./pages/Invoices";
-import InvoicePrint from "./pages/InvoicePrint";
-import Orders from "./pages/Orders";
-import Staff from "./pages/Staff";
-import Profile from "./pages/Profile";
-import Settings from "./pages/Settings";
-import Trash from "./pages/Trash";
+const Contacts = lazy(() => import("./pages/Contacts"));
+const Leads = lazy(() => import("./pages/Leads"));
+const Pipeline = lazy(() => import("./pages/Pipeline"));
+const Conversations = lazy(() => import("./pages/Conversations"));
+const Tasks = lazy(() => import("./pages/Tasks"));
+const CalendarPage = lazy(() => import("./pages/Calendar"));
+const Invoices = lazy(() => import("./pages/Invoices"));
+const InvoicePrint = lazy(() => import("./pages/InvoicePrint"));
+const Orders = lazy(() => import("./pages/Orders"));
+const Staff = lazy(() => import("./pages/Staff"));
+const Profile = lazy(() => import("./pages/Profile"));
+const Settings = lazy(() => import("./pages/Settings"));
+const Trash = lazy(() => import("./pages/Trash"));
 import Storefront from "./pages/Storefront";
 import InvoicePublic from "./pages/InvoicePublic";
 import InviteAccept from "./pages/InviteAccept";
@@ -280,6 +280,7 @@ function Shell({
 }) {
   const [menuOpen, setMenuOpen] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
+  const [navOpen, setNavOpen] = useState(false);
   const menuRef = useClickOutside<HTMLDivElement>(() => setMenuOpen(false));
   const [counts, setCounts] = useState<{ unread: number; tasks: number }>({ unread: 0, tasks: 0 });
 
@@ -299,7 +300,8 @@ function Shell({
 
   return (
     <div className="app">
-      <aside className="sidebar">
+      <div className={`nav-scrim ${navOpen ? "show" : ""}`} onClick={() => setNavOpen(false)} aria-hidden="true" />
+      <aside className={`sidebar ${navOpen ? "open" : ""}`}>
         <BrandBlock settings={boot.settings} t={t} />
         <button className="sidebar-search" onClick={() => setSearchOpen(true)}>
           <Icon name="search" size={16} />
@@ -314,7 +316,7 @@ function Shell({
             const badge =
               item.key === "conversations" ? counts.unread : item.key === "tasks" ? counts.tasks : 0;
             return (
-              <button key={item.key} className={`nav-item ${active ? "active" : ""}`} onClick={() => navigate(item.path)}>
+              <button key={item.key} className={`nav-item ${active ? "active" : ""}`} onClick={() => { navigate(item.path); setNavOpen(false); }}>
                 <Icon name={item.icon} size={17} />
                 <span>{t(`nav.${item.key}`)}</span>
                 {badge > 0 ? <em className="nav-badge">{badge}</em> : null}
@@ -372,6 +374,16 @@ function Shell({
       </aside>
 
       <div className="main">
+        <div className="mobile-bar">
+          <button className="icon-btn" aria-label={t("nav.menu")} onClick={() => setNavOpen(true)}>
+            <Icon name="more" size={18} />
+          </button>
+          <div className="mb-title">
+            <span>{boot.settings.workspace_name}</span>
+            <strong>{pageLabel}</strong>
+          </div>
+        </div>
+
         <header className="topbar">
           <div className="crumbs">
             <span>{boot.settings.workspace_name}</span>
@@ -394,7 +406,9 @@ function Shell({
         {boot.demo.seeded ? <DemoBanner t={t} navigate={navigate} /> : null}
 
         <main className="page">
-          <Routes path={path} navigate={navigate} boot={boot} can={can} />
+          <Suspense fallback={<div style={{ padding: 40 }}><Spinner label={t("common.loading")} /></div>}>
+            <Routes path={path} navigate={navigate} boot={boot} can={can} />
+          </Suspense>
         </main>
       </div>
 

@@ -135,15 +135,15 @@ export default function Storefront({ locale, setLocale }: { locale: Locale; setL
       </div>
 
       <div className="store-grid" id="products">
+        {products.length === 0 ? (
+          <div className="store-empty">{t("storefront.empty")}</div>
+        ) : null}
         {products.map((p, i) => (
           <div className="product" key={p.id}>
-            <div
-              className="product-art"
-              style={{
-                background: `linear-gradient(140deg, ${accent}, ${accent}88)`,
-              }}
-            >
-              {(locale === "ar" && p.name_ar ? p.name_ar : p.name).slice(0, 2)}
+            <div className="product-art">
+              <span className="pa-index">{String(i + 1).padStart(2, "0")}</span>
+              <span className="pa-name">{locale === "ar" && p.name_ar ? p.name_ar : p.name}</span>
+              <span className="pa-rule" style={{ background: accent }} />
             </div>
             <div className="product-body">
               <h3>{locale === "ar" && p.name_ar ? p.name_ar : p.name}</h3>
