@@ -418,11 +418,11 @@ export const routes: Route[] = [
       const results = await run(env, [
         {
           sql: `SELECT
-            (SELECT COUNT(*) FROM contacts) AS contacts,
-            (SELECT COUNT(*) FROM contacts WHERE relationship = 'customer') AS customers,
-            (SELECT COUNT(*) FROM contacts WHERE relationship = 'prospect') AS prospects,
-            (SELECT COUNT(*) FROM companies) AS companies,
-            (SELECT COUNT(*) FROM contacts WHERE created_at >= ?) AS contacts_month,
+            (SELECT COUNT(*) FROM contacts WHERE deleted_at IS NULL) AS contacts,
+            (SELECT COUNT(*) FROM contacts WHERE deleted_at IS NULL AND relationship = 'customer') AS customers,
+            (SELECT COUNT(*) FROM contacts WHERE deleted_at IS NULL AND relationship = 'prospect') AS prospects,
+            (SELECT COUNT(*) FROM companies WHERE deleted_at IS NULL) AS companies,
+            (SELECT COUNT(*) FROM contacts WHERE deleted_at IS NULL AND created_at >= ?) AS contacts_month,
             (SELECT COUNT(*) FROM tasks WHERE status = 'open') AS tasks_open,
             (SELECT COUNT(*) FROM tasks WHERE status = 'open' AND due_date < ?) AS tasks_overdue,
             (SELECT COALESCE(SUM(value),0) FROM deals WHERE stage_id NOT IN ('won','lost')) AS open_pipeline,
