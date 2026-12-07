@@ -601,11 +601,14 @@ export class Database {
               migration.version, migration.name, new Date().toISOString()
             );
           } catch (err) {
-            // A failed migration leaves the database untouched; surface it loudly.
+            // A failed migration leaves the database untouched; surface it loudly and
+            // stop the chain, so a later migration never runs on a half-migrated base.
             sql.exec(
               "INSERT OR REPLACE INTO settings (key, value) VALUES ('migration_error', ?)",
               `v${migration.version}: ${err instanceof Error ? err.message : String(err)}`
             );
+            q("PRAGMA foreign_keys = ON");
+            break;
           }
           q("PRAGMA foreign_keys = ON");
         }
