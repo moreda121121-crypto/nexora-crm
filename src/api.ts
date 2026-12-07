@@ -58,9 +58,13 @@ export const api = {
   },
 };
 
+// Arabic text with Western digits: the user reads and writes 0-9, so keep the
+// Arabic locale but force the Latin numbering system.
+const AR_NUM = "ar-EG-u-nu-latn";
+
 export const money = (value: number | string | null | undefined, currency = "EGP", locale: Locale = "en") => {
   const n = Number(value ?? 0);
-  const tag = locale === "ar" ? "ar-EG" : "en-EG";
+  const tag = locale === "ar" ? AR_NUM : "en-EG";
   try {
     return new Intl.NumberFormat(tag, {
       style: "currency",
@@ -73,7 +77,7 @@ export const money = (value: number | string | null | undefined, currency = "EGP
 };
 
 export const num = (value: number | string | null | undefined, locale: Locale = "en") =>
-  Number(value ?? 0).toLocaleString(locale === "ar" ? "ar-EG" : "en-US");
+  Number(value ?? 0).toLocaleString(locale === "ar" ? AR_NUM : "en-US");
 
 export const pct = (value: number) => `${Math.round(value)}%`;
 
@@ -81,18 +85,18 @@ export const fmtDate = (iso: string | null | undefined, locale: Locale = "en", o
   if (!iso) return "—";
   const d = new Date(iso);
   if (Number.isNaN(d.getTime())) return "—";
-  return new Intl.DateTimeFormat(locale === "ar" ? "ar-EG" : "en-GB", opts ?? { day: "numeric", month: "short", year: "numeric" }).format(d);
+  return new Intl.DateTimeFormat(locale === "ar" ? AR_NUM : "en-GB", opts ?? { day: "numeric", month: "short", year: "numeric" }).format(d);
 };
 
 export const fmtTime = (iso: string, locale: Locale = "en") =>
-  new Intl.DateTimeFormat(locale === "ar" ? "ar-EG" : "en-GB", { hour: "2-digit", minute: "2-digit" }).format(new Date(iso));
+  new Intl.DateTimeFormat(locale === "ar" ? AR_NUM : "en-GB", { hour: "2-digit", minute: "2-digit" }).format(new Date(iso));
 
 export const relTime = (iso: string | null | undefined, locale: Locale = "en") => {
   if (!iso) return "—";
   const then = new Date(iso).getTime();
   const diff = Date.now() - then;
   const mins = Math.round(diff / 60000);
-  const rtf = new Intl.RelativeTimeFormat(locale === "ar" ? "ar-EG" : "en", { numeric: "auto" });
+  const rtf = new Intl.RelativeTimeFormat(locale === "ar" ? AR_NUM : "en", { numeric: "auto" });
   if (Math.abs(mins) < 60) return rtf.format(-mins, "minute");
   const hours = Math.round(mins / 60);
   if (Math.abs(hours) < 24) return rtf.format(-hours, "hour");
