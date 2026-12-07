@@ -6,7 +6,7 @@ import Connections from "../Connections";
 import Security from "../Security";
 
 export default function Settings() {
-  const { t, locale, boot, can, refresh } = useApp();
+  const { t, locale, setLocale, boot, can, refresh } = useApp();
   const toast = useToast();
   const [settings, setSettings] = useState<any>(null);
   const [loading, setLoading] = useState(true);
@@ -62,6 +62,8 @@ export default function Settings() {
           return { id: `p${i + 1}`, name, price: Number(price || 0), desc: desc || "" };
         });
       await api.patch("/api/settings", { ...settings, storefront_products: JSON.stringify(parsed) });
+      // A language chosen here should take effect in this session, not only for the next visitor.
+      if (settings.default_locale && settings.default_locale !== locale) setLocale(settings.default_locale as "ar" | "en");
       toast.push(t("settings.saved"));
       await refresh();
       await load();

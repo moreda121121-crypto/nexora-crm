@@ -139,6 +139,18 @@ export default function App() {
     document.documentElement.dir = isRtl(locale) ? "rtl" : "ltr";
   }, [locale]);
 
+  // The brand colour saved in Settings themes the whole workspace, not only the storefront.
+  useEffect(() => {
+    const accent = (boot?.settings as any)?.storefront_accent as string | undefined;
+    const root = document.documentElement;
+    if (accent && /^#[0-9a-fA-F]{6}$/.test(accent)) {
+      root.style.setProperty("--purple", accent);
+      root.style.setProperty("--purple-tint", `color-mix(in srgb, ${accent} 10%, white)`);
+      root.style.setProperty("--purple-tint-2", `color-mix(in srgb, ${accent} 18%, white)`);
+      root.style.setProperty("--purple-deep", `color-mix(in srgb, ${accent} 62%, #12082b)`);
+    }
+  }, [boot?.settings?.storefront_accent]);
+
   const t = useCallback((key: string) => translate(locale, key), [locale]);
 
   // invoice print route renders on its own, with no app chrome
@@ -394,6 +406,11 @@ function Shell({
           <div className="mb-title">
             <span>{boot.settings.workspace_name}</span>
             <strong>{pageLabel}</strong>
+          </div>
+          <div className="lang-toggle" style={{ marginInlineStart: "auto" }}>
+            <button className={locale === "en" ? "active" : ""} onClick={() => setLocale("en")}>EN</button>
+            <span>/</span>
+            <button className={locale === "ar" ? "active" : ""} onClick={() => setLocale("ar")}>العربية</button>
           </div>
         </div>
 
