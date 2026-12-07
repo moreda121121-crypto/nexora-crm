@@ -123,6 +123,17 @@ export const routes2: Route[] = [
       return json({ ok: true });
     },
   },
+  {
+    method: "DELETE",
+    path: "/api/conversations/:id",
+    handler: async ({ env, user, params }) => {
+      requireUser({ env, user } as Ctx);
+      if (!(await can(env, user, "delete_records"))) return fail("forbidden", 403);
+      await exec(env, "UPDATE conversations SET deleted_at = ?, deleted_by = ? WHERE id = ?", [nowIso(), user.id, params.id]);
+      await log(env, user.id, "conversations.delete", "deleted conversation", "conversations", params.id);
+      return json({ ok: true });
+    },
+  },
   // ── tasks ────────────────────────────────────────────────────────────────
   {
     method: "GET",

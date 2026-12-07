@@ -44,6 +44,7 @@ export default function Contacts() {
   const [importText, setImportText] = useState("");
   const [companyForm, setCompanyForm] = useState<any>({});
   const [companyOpen, setCompanyOpen] = useState(false);
+  const [confirmCompany, setConfirmCompany] = useState<any>(null);
   const [saving, setSaving] = useState(false);
 
   const pageSize = 8;
@@ -146,16 +147,44 @@ export default function Contacts() {
     }
   };
 
+  const openCompanyEdit = (c: any) => {
+    setCompanyForm({
+      id: c.id,
+      name: c.name || "",
+      industry: c.industry || "",
+      city: c.city || "",
+      size: c.size || "",
+      domain: c.domain || "",
+    });
+    setCompanyOpen(true);
+  };
+
   const saveCompany = async () => {
     if (!companyForm.name?.trim()) return;
     try {
-      await api.post("/api/companies", companyForm);
+      if (companyForm.id) await api.patch(`/api/companies/${companyForm.id}`, companyForm);
+      else await api.post("/api/companies", companyForm);
       setCompanyOpen(false);
       setCompanyForm({});
       await load();
       toast.push(t("common.saved"));
     } catch (e: any) {
-      toast.push(t("error.generic"), "error");
+      toast.push(e.status === 403 ? t("error.forbidden") : t("error.generic"), "error");
+    }
+  };
+
+  const removeCompany = async (companyId?: string) => {
+    const id = companyId || companyForm.id;
+    if (!id) return;
+    try {
+      await api.del(`/api/companies/${id}`);
+      setCompanyOpen(false);
+      setConfirmCompany(null);
+      setCompanyForm({});
+      await load();
+      toast.push(t("common.saved"));
+    } catch (e: any) {
+      toast.push(e.status === 403 ? t("error.forbidden") : t("error.generic"), "error");
     }
   };
 
@@ -305,11 +334,12 @@ export default function Contacts() {
                 <th>{t("companies.contactsCount")}</th>
                 <th>{t("companies.pipeline")}</th>
                 <th>{t("common.owner")}</th>
+                <th style={{ width: 88 }} />
               </tr>
             </thead>
             <tbody>
               {(data?.rows ?? []).map((c: any) => (
-                <tr key={c.id}>
+                <tr key={c.id} onClick={() => openCompanyEdit(c)}>
                   <td>
                     <div className="cell-name">
                       <strong>{c.name}</strong>
@@ -325,6 +355,14 @@ export default function Contacts() {
                       <Avatar name={c.owner_name || "—"} hue={c.owner_hue ?? 265} size={22} />
                       {c.owner_name || "—"}
                     </span>
+                  </td>
+                  <td onClick={(e) => e.stopPropagation()}>
+                    <div className="row-actions">
+                      <IconButton icon="edit" label={t("common.edit")} onClick={() => openCompanyEdit(c)} />
+                      {can("delete_records") ? (
+                        <IconButton icon="trash" label={t("common.delete")} onClick={() => setConfirmCompany(c)} />
+                      ) : null}
+                    </div>
                   </td>
                 </tr>
               ))}
@@ -541,11 +579,18 @@ export default function Contacts() {
       <Modal
         open={companyOpen}
         onClose={() => setCompanyOpen(false)}
-        title={t("companies.newTitle")}
+        title={companyForm.id ? t("companies.editTitle") : t("companies.newTitle")}
         footer={
           <>
+            {companyForm.id && can("delete_records") ? (
+              <Button variant="ghost" icon="trash" onClick={() => removeCompany()} style={{ marginInlineEnd: "auto", color: "var(--danger)" }}>
+                {t("common.delete")}
+              </Button>
+            ) : null}
             <Button onClick={() => setCompanyOpen(false)}>{t("common.cancel")}</Button>
-            <Button variant="primary" onClick={saveCompany}>{t("common.create")}</Button>
+            <Button variant="primary" onClick={saveCompany}>
+              {companyForm.id ? t("common.save") : t("common.create")}
+            </Button>
           </>
         }
       >
@@ -566,6 +611,26 @@ export default function Contacts() {
             <Input value={companyForm.domain || ""} onChange={(e) => setCompanyForm({ ...companyForm, domain: e.target.value })} placeholder="company.com" />
           </Field>
         </div>
+      </Modal>
+
+      {/* company delete confirm */}
+      <Modal
+        open={!!confirmCompany}
+        onClose={() => setConfirmCompany(null)}
+        title={t("companies.deleteConfirm")}
+        width={440}
+        footer={
+          <>
+            <Button onClick={() => setConfirmCompany(null)}>{t("common.cancel")}</Button>
+            <Button variant="danger" onClick={() => removeCompany(confirmCompany?.id)}>
+              {t("common.delete")}
+            </Button>
+          </>
+        }
+      >
+        <p className="muted">
+          {confirmCompany?.name} — {t("companies.deleteConfirm")}
+        </p>
       </Modal>
     </>
   );

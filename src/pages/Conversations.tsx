@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useState } from "react";
 import { api, relTime } from "../api";
 import { useApp } from "../App";
-import { Avatar, Button, EmptyState, Field, Icon, Input, Modal, Pill, Select, Spinner, Textarea, useToast } from "../ui";
+import { Avatar, Button, EmptyState, Field, Icon, IconButton, Input, Modal, Pill, Select, Spinner, Textarea, useToast } from "../ui";
 
 const CHANNEL_ICON: Record<string, string> = { whatsapp: "whatsapp", instagram: "instagram", facebook: "facebook", email: "mail", call: "phone" };
 
@@ -191,6 +191,22 @@ export default function Conversations({ id }: { id?: string }) {
                   <Button size="sm" variant="secondary" icon="external" onClick={() => navigate("/contacts")}>
                     {t("conversations.openContact")}
                   </Button>
+                  {can("delete_records") ? (
+                    <IconButton
+                      icon="trash"
+                      label={t("common.delete")}
+                      onClick={async () => {
+                        try {
+                          await api.del(`/api/conversations/${thread.conversation.id}`);
+                          navigate("/conversations");
+                          await load();
+                          toast.push(t("common.saved"));
+                        } catch (e: any) {
+                          toast.push(e.status === 403 ? t("error.forbidden") : t("error.generic"), "error");
+                        }
+                      }}
+                    />
+                  ) : null}
                 </div>
                 <div className="thread-body">
                   {thread.messages.map((m: any) => (
