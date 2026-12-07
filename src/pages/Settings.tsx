@@ -11,6 +11,8 @@ export default function Settings() {
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [demoBusy, setDemoBusy] = useState(false);
+  const [backupBusy, setBackupBusy] = useState(false);
+  const [restoreBusy, setRestoreBusy] = useState(false);
   const [products, setProducts] = useState("");
   const [integrations, setIntegrations] = useState<any>(null);
   const [auditRows, setAuditRows] = useState<any[]>([]);
@@ -92,6 +94,49 @@ export default function Settings() {
       toast.push(e.status === 403 ? t("error.forbidden") : t("error.generic"), "error");
     } finally {
       setDemoBusy(false);
+    }
+  };
+
+  const exportBackup = async () => {
+    setBackupBusy(true);
+    try {
+      const res = await fetch("/api/backup", { credentials: "same-origin" });
+      if (!res.ok) throw new Error("export_failed");
+      const blob = await res.blob();
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = `nexora-backup-${new Date().toISOString().slice(0, 10)}.json`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      URL.revokeObjectURL(url);
+      toast.push(t("settings.backupDone"));
+    } catch {
+      toast.push(t("error.generic"), "error");
+    } finally {
+      setBackupBusy(false);
+    }
+  };
+
+  const importBackup = async (event: React.ChangeEvent<HTMLInputElement>) => {
+    const file = event.target.files?.[0];
+    event.target.value = "";
+    if (!file) return;
+    if (!window.confirm(t("settings.backupConfirm"))) return;
+    setRestoreBusy(true);
+    try {
+      const text = await file.text();
+      const payload = JSON.parse(text);
+      const res = await api.post<any>("/api/restore", payload);
+      toast.push(`${t("settings.backupRestored")} (${res.tables})`);
+      await refresh();
+      setSettings(null);
+      window.location.reload();
+    } catch (e: any) {
+      toast.push(e.status === 403 ? t("error.forbidden") : t("settings.backupFailed"), "error");
+    } finally {
+      setRestoreBusy(false);
     }
   };
 
@@ -253,6 +298,35 @@ export default function Settings() {
       <div style={{ marginTop: 14 }}>
         <Connections canEdit={editable} />
       </div>
+
+      {boot.me?.role === "owner" ? (
+        <div className="card" style={{ marginTop: 14 }}>
+          <div className="card-head">
+            <div>
+              <div className="card-title">{t("settings.backupTitle")}</div>
+              <div className="card-sub">{t("settings.backupHint")}</div>
+            </div>
+            <Pill tone="soft">{t("settings.backupOwner")}</Pill>
+          </div>
+          <div style={{ display: "flex", gap: 10, flexWrap: "wrap", marginTop: 4 }}>
+            <Button icon="download" loading={backupBusy} onClick={exportBackup}>
+              {t("settings.backupExport")}
+            </Button>
+            <label className="btn btn-secondary" style={{ cursor: "pointer" }}>
+              <Icon name="upload" size={16} />
+              <span>{restoreBusy ? t("settings.backupWorking") : t("settings.backupImport")}</span>
+              <input
+                type="file"
+                accept="application/json,.json"
+                style={{ display: "none" }}
+                disabled={restoreBusy}
+                onChange={importBackup}
+              />
+            </label>
+          </div>
+          <p className="small muted" style={{ marginTop: 12 }}>{t("settings.backupWarn")}</p>
+        </div>
+      ) : null}
 
       <div className="card" style={{ marginTop: 14 }}>
         <div className="card-head">

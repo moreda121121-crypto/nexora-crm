@@ -7,6 +7,7 @@ import {
   uid, type Ctx, type Route,
 } from "./api";
 import { audit, buildIcs, emailStatus, metaSend, metaStatus, notify, publicToken, sendEmail, toCsv } from "./integrations";
+import { clientIp, passwordProblem, rateLimit, safeFilename, uploadProblem } from "./security";
 
 const invoiceTotals = (items: any[], taxRate: number, discount: number) => {
   const subtotal = items.reduce((s, i) => s + Number(i.qty || 0) * Number(i.unit_price || 0), 0);
@@ -15,6 +16,32 @@ const invoiceTotals = (items: any[], taxRate: number, discount: number) => {
 };
 
 const MAX_ATTACHMENT = 1_200_000;
+
+// Soft-deletable tables, keyed by the URL segment the client uses.
+const RECORD_TABLES: Record<string, string> = {
+  contacts: "contacts",
+  companies: "companies",
+  deals: "deals",
+  leads: "leads",
+  tasks: "tasks",
+  events: "events",
+  invoices: "invoices",
+  orders: "orders",
+  conversations: "conversations",
+};
+
+// Insert order respects foreign keys: parents first, children after.
+const BACKUP_TABLES = [
+  "teams", "users", "companies", "contacts", "leads", "stages", "deals", "conversations",
+  "messages", "tasks", "events", "invoices", "invoice_items", "orders", "order_items",
+  "attachments", "notifications", "audit", "channels", "invites", "activity",
+];
+const SECRET_SETTINGS = [
+  "smtp_password", "resend_key", "postmark_token", "meta_app_secret", "meta_verify_token",
+  "meta_page_token", "meta_wa_token", "whatsapp_token", "instagram_token", "facebook_token",
+  "storefront_key", "webhook_secret",
+];
+const COLUMN_SAFE = /^[a-z_][a-z0-9_]*$/;
 
 async function invoicePayload(env: Env, invoiceId: string) {
   const invoice = await one<any>(
@@ -59,7 +86,8 @@ async function ensureInvoiceToken(env: Env, id: string) {
   if (!row) return null;
   if (row.public_token) return row.public_token as string;
   const token = publicToken("inv");
-  await exec(env, "UPDATE invoices SET public_token = ? WHERE id = ?", [token, id]);
+  const expires = new Date(Date.now() + 90 * 24 * 3600 * 1000).toISOString();
+  await exec(env, "UPDATE invoices SET public_token = ?, public_token_expires_at = ? WHERE id = ?", [token, expires, id]);
   return token;
 }
 
@@ -88,7 +116,8 @@ async function findOrCreateContact(
   }
   if (!contact && input.email) contact = await one<any>(env, "SELECT * FROM contacts WHERE lower(email) = ?", [input.email.toLowerCase()]);
   if (contact) {
-    const sets: string[] = [];
+    const sets: string[] = [
+];
     const params: unknown[] = [];
     if (input.wa_id && !contact.wa_id) { sets.push("wa_id = ?"); params.push(input.wa_id); }
     if (input.ig_id && !contact.ig_id) { sets.push("ig_id = ?"); params.push(input.ig_id); }
@@ -154,9 +183,18 @@ export const routes3: Route[] = [
   {
     method: "GET",
     path: "/api/public/invoice/:token",
-    handler: async ({ env, params }) => {
-      const row = await one<any>(env, "SELECT id FROM invoices WHERE public_token = ?", [params.token]);
+    handler: async ({ env, params, req }) => {
+      const limit = await rateLimit(env, `invoice:${clientIp(req)}`, 120, 3600);
+      if (!limit.allowed) return fail("too_many_requests", 429);
+      const row = await one<any>(
+        env,
+        "SELECT id, public_token_expires_at FROM invoices WHERE public_token = ? AND deleted_at IS NULL",
+        [params.token]
+      );
       if (!row) return fail("not_found", 404);
+      if (row.public_token_expires_at && new Date(row.public_token_expires_at).getTime() < Date.now()) {
+        return fail("link_expired", 410);
+      }
       const payload = await invoicePayload(env, row.id);
       const settings = await getSettings(env);
       return json({ ...payload, settings });
@@ -460,7 +498,9 @@ export const routes3: Route[] = [
   {
     method: "POST",
     path: "/api/webhooks/meta",
-    handler: async ({ env, body }) => {
+    handler: async ({ env, body, req }) => {
+      const limit = await rateLimit(env, `meta-webhook:${clientIp(req)}`, 300, 60);
+      if (!limit.allowed) return new Response("slow down", { status: 429 });
       const object = String(body?.object || "");
       const ingested: string[] = [];
       try {
@@ -576,7 +616,7 @@ export const routes3: Route[] = [
         env,
         `SELECT a.id, a.entity_type, a.entity_id, a.filename, a.mime, a.size, a.created_at, u.name AS uploaded_by_name
          FROM attachments a LEFT JOIN users u ON u.id = a.uploaded_by
-         WHERE a.entity_type = ? AND a.entity_id = ? ORDER BY a.created_at DESC`,
+         WHERE a.entity_type = ? AND a.entity_id = ? AND a.deleted_at IS NULL ORDER BY a.created_at DESC`,
         [type, id]
       );
       return json({ rows });
@@ -594,12 +634,14 @@ export const routes3: Route[] = [
       const data = String(body?.data || "");
       if (!entityType || !entityId || !filename || !data) return fail("invalid_input");
       const size = Math.floor((data.length * 3) / 4);
-      if (size > MAX_ATTACHMENT) return fail("file_too_large", 413);
+      const mime = String(body?.mime || "application/octet-stream").toLowerCase();
+      const problem = uploadProblem(mime, size, MAX_ATTACHMENT);
+      if (problem) return fail(problem, problem === "file_too_large" ? 413 : 400);
       const id = uid("att");
       await exec(
         env,
         "INSERT INTO attachments (id,entity_type,entity_id,filename,mime,size,data,uploaded_by,created_at,is_demo) VALUES (?,?,?,?,?,?,?,?,?,0)",
-        [id, entityType, entityId, filename, String(body?.mime || "application/octet-stream"), size, data, user.id, nowIso()]
+        [id, entityType, entityId, safeFilename(filename), mime, size, data, user.id, nowIso()]
       );
       await audit(env, user.id, "attachment.upload", entityType, entityId, `attached ${filename}`);
       return json({ id, filename, size });
@@ -641,10 +683,7 @@ export const routes3: Route[] = [
     handler: async ({ env, user, params }) => {
       requireUser({ env, user } as Ctx);
       if (!(await can(env, user, "delete_records"))) return fail("forbidden", 403);
-      await run(env, [
-        { sql: "DELETE FROM messages WHERE conversation_id = ?", params: [params.id] },
-        { sql: "DELETE FROM conversations WHERE id = ?", params: [params.id] },
-      ]);
+      await exec(env, "UPDATE conversations SET deleted_at = ?, deleted_by = ? WHERE id = ?", [nowIso(), user.id, params.id]);
       await audit(env, user.id, "conversation.delete", "conversation", params.id, "conversation removed");
       return json({ ok: true });
     },
@@ -794,7 +833,8 @@ export const routes3: Route[] = [
       if (!invite) return fail("not_found", 404);
       if (invite.status !== "pending") return fail("invite_used", 410);
       const password = String(body?.password || "");
-      if (password.length < 8) return fail("password_too_short");
+      const pwProblem = passwordProblem(password);
+      if (pwProblem) return fail(pwProblem);
       const name = String(body?.name || invite.name || "").trim();
       const id = uid("usr");
       const hash = await hashPassword(password);
@@ -819,6 +859,158 @@ export const routes3: Route[] = [
         200,
         { "set-cookie": sessionCookie(sessionToken) }
       );
+    },
+  },
+  // ── soft delete: trash, restore, hard delete ─────────────────────────────
+  {
+    method: "GET",
+    path: "/api/trash",
+    handler: async ({ env, user }) => {
+      requireUser({ env, user } as Ctx);
+      if (!(await can(env, user, "view_all"))) return fail("forbidden", 403);
+      const entities: [string, string, string][] = [
+        ["contacts", "contacts", "name"],
+        ["companies", "companies", "name"],
+        ["deals", "deals", "title"],
+        ["leads", "leads", "name"],
+        ["tasks", "tasks", "title"],
+        ["events", "events", "title"],
+        ["invoices", "invoices", "number"],
+        ["orders", "orders", "number"],
+        ["conversations", "conversations", "channel"],
+      ];
+      const rows: any[] = [];
+      for (const [entity, table, label] of entities) {
+        const deleted = await all(
+          env,
+          `SELECT t.id, t.${label} AS label, t.deleted_at, t.deleted_by, u.name AS deleted_by_name
+           FROM ${table} t LEFT JOIN users u ON u.id = t.deleted_by
+           WHERE t.deleted_at IS NOT NULL ORDER BY t.deleted_at DESC LIMIT 25`
+        );
+        for (const row of deleted) rows.push({ ...row, entity });
+      }
+      rows.sort((a, b) => String(b.deleted_at).localeCompare(String(a.deleted_at)));
+      return json({ rows });
+    },
+  },
+  {
+    method: "POST",
+    path: "/api/records/:entity/:id/restore",
+    handler: async ({ env, user, params }) => {
+      requireUser({ env, user } as Ctx);
+      if (!(await can(env, user, "restore_records"))) return fail("forbidden", 403);
+      const table = RECORD_TABLES[params.entity];
+      if (!table) return fail("unknown_entity", 404);
+      await exec(env, `UPDATE ${table} SET deleted_at = NULL, deleted_by = NULL WHERE id = ?`, [params.id]);
+      await audit(env, user.id, `${params.entity}.restore`, params.entity, params.id, "record restored");
+      return json({ ok: true });
+    },
+  },
+  {
+    method: "DELETE",
+    path: "/api/records/:entity/:id/hard",
+    handler: async ({ env, user, params }) => {
+      requireUser({ env, user } as Ctx);
+      if (user.role !== "owner") return fail("owner_only", 403);
+      const table = RECORD_TABLES[params.entity];
+      if (!table) return fail("unknown_entity", 404);
+      const statements: Stmt[] = [];
+      if (params.entity === "invoices") statements.push({ sql: "DELETE FROM invoice_items WHERE invoice_id = ?", params: [params.id] });
+      if (params.entity === "orders") statements.push({ sql: "DELETE FROM order_items WHERE order_id = ?", params: [params.id] });
+      if (params.entity === "conversations") statements.push({ sql: "DELETE FROM messages WHERE conversation_id = ?", params: [params.id] });
+      statements.push({ sql: `DELETE FROM ${table} WHERE id = ?`, params: [params.id] });
+      await run(env, statements);
+      await audit(env, user.id, `${params.entity}.hard_delete`, params.entity, params.id, "permanent delete");
+      return json({ ok: true });
+    },
+  },
+  // ── backup & restore ─────────────────────────────────────────────────────
+  {
+    method: "GET",
+    path: "/api/backup",
+    handler: async ({ env, user }) => {
+      requireUser({ env, user } as Ctx);
+      if (user.role !== "owner") return fail("owner_only", 403);
+      const tables = BACKUP_TABLES;
+      const data: Record<string, any[]> = {};
+      for (const table of tables) {
+        data[table] = await all(env, `SELECT * FROM ${table}`);
+      }
+      const settings = await getSettings(env);
+      const redacted = { ...settings };
+      for (const key of SECRET_SETTINGS) if (key in redacted) redacted[key] = "";
+      const payload = {
+        format: "nexora-backup",
+        version: 2,
+        exported_at: nowIso(),
+        tables: data,
+        settings: redacted,
+        note: "Settings secrets (API keys, channel tokens, storefront keys) are redacted on export. Re-enter them after a restore.",
+      };
+      return new Response(JSON.stringify(payload, null, 2), {
+        status: 200,
+        headers: {
+          "content-type": "application/json; charset=utf-8",
+          "content-disposition": `attachment; filename="nexora-backup-${nowIso().slice(0, 10)}.json"`,
+          "cache-control": "no-store",
+        },
+      });
+    },
+  },
+  {
+    method: "POST",
+    path: "/api/restore",
+    handler: async ({ env, user, body }) => {
+      requireUser({ env, user } as Ctx);
+      if (user.role !== "owner") return fail("owner_only", 403);
+      if (body?.format !== "nexora-backup") return fail("invalid_backup");
+      const tables = body?.tables || {};
+      const incomingUsers = Array.isArray(tables.users) ? tables.users : [];
+      if (!incomingUsers.some((u: any) => u && u.role === "owner")) return fail("backup_has_no_owner");
+      const statements: Stmt[] = [];
+      // Wipe in dependency order, then insert in the reverse order.
+      for (const table of [...BACKUP_TABLES].reverse()) {
+        if (!Array.isArray(tables[table])) continue;
+        statements.push({ sql: `DELETE FROM ${table}` });
+      }
+      for (const table of BACKUP_TABLES) {
+        const rows = tables[table];
+        if (!Array.isArray(rows)) continue;
+        for (const row of rows) {
+          const cols = Object.keys(row).filter((c) => COLUMN_SAFE.test(c));
+          if (!cols.length) continue;
+          statements.push({
+            sql: `INSERT OR REPLACE INTO ${table} (${cols.join(",")}) VALUES (${cols.map(() => "?").join(",")})`,
+            params: cols.map((c) => row[c]),
+          });
+        }
+      }
+      if (statements.length > 5000) return fail("backup_too_large", 413);
+      await run(env, statements);
+      if (body?.settings && typeof body.settings === "object") {
+        const settingsStatements: Stmt[] = [];
+        for (const [key, value] of Object.entries(body.settings)) {
+          if (!COLUMN_SAFE.test(key)) continue;
+          settingsStatements.push({
+            sql: "INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)",
+            params: [key, String(value ?? "")],
+          });
+        }
+        await run(env, settingsStatements);
+      }
+      await audit(env, user.id, "workspace.restore", "workspace", "backup", "workspace restored from backup");
+      return json({ ok: true, tables: Object.keys(tables).length });
+    },
+  },
+  {
+    method: "POST",
+    path: "/api/invoices/:id/revoke",
+    handler: async ({ env, user, params }) => {
+      requireUser({ env, user } as Ctx);
+      if (!(await can(env, user, "manage_finance"))) return fail("forbidden", 403);
+      await exec(env, "UPDATE invoices SET public_token = NULL, public_token_expires_at = NULL WHERE id = ?", [params.id]);
+      await audit(env, user.id, "invoice.revoke", "invoice", params.id, "public link revoked");
+      return json({ ok: true });
     },
   },
 ];

@@ -1,15 +1,33 @@
 import { Database } from "./db";
 import type { Env } from "./db";
-import { HttpError, currentUser, fail, routes } from "./api";
+import { HttpError, currentUser, fail, getSettings, routes } from "./api";
 import { routes2 } from "./api2";
 import { routes3 } from "./api3";
 import { audit } from "./integrations";
+import { CSRF_HEADER, clientIp, readCookie, verifyMetaSignature } from "./security";
 
 export { Database };
 
-const NOINDEX = {
+const SECURITY_HEADERS: Record<string, string> = {
   "x-robots-tag": "noindex, nofollow, noarchive",
+  "x-content-type-options": "nosniff",
+  "x-frame-options": "DENY",
+  "referrer-policy": "strict-origin-when-cross-origin",
+  "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=()",
+  "strict-transport-security": "max-age=31536000; includeSubDomains",
+  "cross-origin-opener-policy": "same-origin",
+  "content-security-policy":
+    "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; " +
+    "font-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'; object-src 'none'",
 };
+
+// Mutating requests from the browser must carry the CSRF token; these paths are
+// token-authenticated instead (storefront, webhooks, public links, invites).
+const CSRF_EXEMPT = [
+  "/api/public/",
+  "/api/webhooks/",
+  "/api/invite/",
+];
 
 function match(pattern: string, pathname: string): Record<string, string> | null {
   const p = pattern.split("/");
@@ -26,6 +44,17 @@ function match(pattern: string, pathname: string): Record<string, string> | null
 async function handleApi(req: Request, env: Env): Promise<Response> {
   const url = new URL(req.url);
   const table = [...routes, ...routes2, ...routes3];
+  let rawBody = "";
+  if (req.method !== "GET" && req.method !== "DELETE") {
+    rawBody = await req.clone().text();
+    if (url.pathname === "/api/webhooks/meta") {
+      const settings = await getSettings(env);
+      if (settings.meta_app_secret) {
+        const ok = await verifyMetaSignature(settings.meta_app_secret, rawBody, req.headers.get("x-hub-signature-256"));
+        if (!ok) return new Response(JSON.stringify({ error: "invalid_signature" }), { status: 401, headers: { "content-type": "application/json" } });
+      }
+    }
+  }
   let pathMatched = false;
   for (const route of table) {
     if (route.method !== req.method) continue;
@@ -35,18 +64,27 @@ async function handleApi(req: Request, env: Env): Promise<Response> {
     let body: any = null;
     if (req.method !== "GET" && req.method !== "DELETE") {
       try {
-        body = await req.json();
+        body = rawBody ? JSON.parse(rawBody) : null;
       } catch {
         body = null;
       }
     }
     try {
       const user = await currentUser(env, req);
+      if (user && req.method !== "GET" && req.method !== "HEAD" && !CSRF_EXEMPT.some((p) => url.pathname.startsWith(p))) {
+        const cookieToken = readCookie(req, "nx_csrf");
+        const headerToken = req.headers.get(CSRF_HEADER);
+        if (!cookieToken || !headerToken || cookieToken !== headerToken) {
+          return fail("csrf_failed", 403);
+        }
+        const origin = req.headers.get("origin");
+        if (origin && new URL(origin).host !== url.host) return fail("origin_mismatch", 403);
+      }
       const res = await route.handler({
         req, url, env, params, user, body, query: url.searchParams,
       });
       const headers = new Headers(res.headers);
-      for (const [k, v] of Object.entries(NOINDEX)) headers.set(k, v);
+      for (const [k, v] of Object.entries(SECURITY_HEADERS)) headers.set(k, v);
       if (req.method !== "GET" && res.status < 400 && !url.pathname.startsWith("/api/webhooks")) {
         const subject = `${req.method} ${url.pathname}`;
         await audit(env, user?.id ?? null, "api.mutation", "api", url.pathname, subject);
@@ -67,7 +105,7 @@ export default {
     if (url.pathname.startsWith("/api/")) return handleApi(req, env);
     const res = await env.ASSETS.fetch(req);
     const headers = new Headers(res.headers);
-    for (const [k, v] of Object.entries(NOINDEX)) headers.set(k, v);
+    for (const [k, v] of Object.entries(SECURITY_HEADERS)) headers.set(k, v);
     if (url.pathname === "/" || !url.pathname.includes(".")) {
       headers.set("cache-control", "no-store");
     }

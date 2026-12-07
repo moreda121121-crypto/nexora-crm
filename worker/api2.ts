@@ -1,7 +1,8 @@
 // NEXORA CRM — HTTP API (inbox, tasks, calendar, invoices, staff, profile, settings, orders, public API)
 import type { Env, Stmt } from "./db";
+import { clientIp, passwordProblem, rateLimit } from "./security";
 import {
-  all, can, exec, fail, getSettings, hashPassword, json, nowIso, one, permissionsFor,
+  all, can, exec, fail, getSettings, hashPassword, json, nowIso, one, permissionsFor, redactSettings,
   requireUser, run, uid, type Ctx, type Route,
 } from "./api";
 import { notify } from "./integrations";
@@ -26,7 +27,7 @@ export const routes2: Route[] = [
       requireUser({ env, user } as Ctx);
       const channel = query.get("channel") || "";
       const scope = query.get("scope") || "all";
-      const where: string[] = ["1=1"];
+      const where: string[] = ["v.deleted_at IS NULL"];
       const params: unknown[] = [];
       if (channel) { where.push("v.channel = ?"); params.push(channel); }
       if (scope === "mine") { where.push("v.assignee_id = ?"); params.push(user.id); }
@@ -133,6 +134,7 @@ export const routes2: Route[] = [
       const params: unknown[] = [];
       if (scope === "mine") { where.push("t.assignee_id = ?"); params.push(user.id); }
       if (scope === "open") where.push("t.status = 'open'");
+      where.push("t.deleted_at IS NULL");
       if (scope === "done") where.push("t.status = 'done'");
       const rows = await all(env, `SELECT t.*, c.name AS contact_name, d.title AS deal_title,
           u.name AS assignee_name, u.hue AS assignee_hue
@@ -190,7 +192,7 @@ export const routes2: Route[] = [
     handler: async ({ env, user, params }) => {
       requireUser({ env, user } as Ctx);
       if (!(await can(env, user, "edit_records"))) return fail("forbidden", 403);
-      await exec(env, "DELETE FROM tasks WHERE id = ?", [params.id]);
+      await exec(env, "UPDATE tasks SET deleted_at = ?, deleted_by = ? WHERE id = ?", [nowIso(), user.id, params.id]);
       return json({ ok: true });
     },
   },
@@ -204,7 +206,7 @@ export const routes2: Route[] = [
       const to = query.get("to") || new Date(Date.now() + 60 * 864e5).toISOString();
       const rows = await all(env, `SELECT e.*, c.name AS contact_name, u.name AS owner_name, u.hue AS owner_hue
         FROM events e LEFT JOIN contacts c ON c.id = e.contact_id LEFT JOIN users u ON u.id = e.owner_id
-        WHERE e.start_at >= ? AND e.start_at <= ? ORDER BY e.start_at`, [from, to]);
+        WHERE e.start_at >= ? AND e.start_at <= ? AND e.deleted_at IS NULL ORDER BY e.start_at`, [from, to]);
       return json({ rows });
     },
   },
@@ -247,7 +249,7 @@ export const routes2: Route[] = [
     handler: async ({ env, user, params }) => {
       requireUser({ env, user } as Ctx);
       if (!(await can(env, user, "edit_records"))) return fail("forbidden", 403);
-      await exec(env, "DELETE FROM events WHERE id = ?", [params.id]);
+      await exec(env, "UPDATE events SET deleted_at = ?, deleted_by = ? WHERE id = ?", [nowIso(), user.id, params.id]);
       return json({ ok: true });
     },
   },
@@ -260,7 +262,7 @@ export const routes2: Route[] = [
       const rows = await all(env, `SELECT v.*, c.name AS contact_name, c.email AS contact_email, m.name AS company_name,
           (SELECT COALESCE(SUM(qty * unit_price),0) FROM invoice_items i WHERE i.invoice_id = v.id) AS subtotal
         FROM invoices v LEFT JOIN contacts c ON c.id = v.contact_id LEFT JOIN companies m ON m.id = c.company_id
-        ORDER BY v.issue_date DESC`);
+        WHERE v.deleted_at IS NULL ORDER BY v.issue_date DESC`);
       const withTotals = rows.map((r: any) => {
         const t = invoiceTotals([{ qty: 1, unit_price: r.subtotal }], r.tax_rate, r.discount);
         return { ...r, total: t.total, tax: t.tax };
@@ -355,8 +357,7 @@ export const routes2: Route[] = [
       requireUser({ env, user } as Ctx);
       if (!(await can(env, user, "manage_finance"))) return fail("forbidden", 403);
       await run(env, [
-        { sql: "DELETE FROM invoice_items WHERE invoice_id = ?", params: [params.id] },
-        { sql: "DELETE FROM invoices WHERE id = ?", params: [params.id] },
+        { sql: "UPDATE invoices SET deleted_at = ?, deleted_by = ? WHERE id = ?", params: [nowIso(), user.id, params.id] },
       ]);
       return json({ ok: true });
     },
@@ -394,8 +395,9 @@ export const routes2: Route[] = [
       if (!name || !email.includes("@")) return fail("invalid_input");
       const existing = await one<any>(env, "SELECT id FROM users WHERE lower(email) = ?", [email]);
       if (existing) return fail("email_taken", 409);
-      const password = String(body?.password || "") || `Nexora-${Math.random().toString(36).slice(2, 8)}`;
-      if (password.length < 8) return fail("password_too_short");
+      const password = String(body?.password || "") || `Nexora-${Math.random().toString(36).slice(2, 8)}${Math.floor(Math.random() * 90 + 10)}`;
+      const pwProblem = passwordProblem(password);
+      if (pwProblem) return fail(pwProblem);
       const id = uid("usr");
       await exec(env, `INSERT INTO users (id,name,name_ar,email,password_hash,role,title,title_ar,team_id,manager_id,quota_monthly,status,phone,hue,created_at,is_demo)
         VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,0)`, [
@@ -532,11 +534,11 @@ export const routes2: Route[] = [
             (SELECT COUNT(*) FROM conversations WHERE assignee_id = ? AND unread > 0) AS unread`,
           [user.id, user.id, user.id, user.id, user.id, user.id, user.id, user.id]),
         all(env, `SELECT d.*, m.name AS company_name FROM deals d LEFT JOIN companies m ON m.id = d.company_id
-                  WHERE d.owner_id = ? ORDER BY d.updated_at DESC LIMIT 8`, [user.id]),
+                  WHERE d.owner_id = ? AND d.deleted_at IS NULL ORDER BY d.updated_at DESC LIMIT 8`, [user.id]),
         all(env, `SELECT a.*, u.name AS actor_name, u.hue AS actor_hue FROM activity a LEFT JOIN users u ON u.id = a.actor_id
                   WHERE a.actor_id = ? ORDER BY a.created_at DESC LIMIT 10`, [user.id]),
         all(env, `SELECT t.*, c.name AS contact_name FROM tasks t LEFT JOIN contacts c ON c.id = t.contact_id
-                  WHERE t.assignee_id = ? AND t.status = 'open' ORDER BY t.due_date LIMIT 6`, [user.id]),
+                  WHERE t.assignee_id = ? AND t.status = 'open' AND t.deleted_at IS NULL ORDER BY t.due_date LIMIT 6`, [user.id]),
       ]);
       const perms = await permissionsFor(env, user.role);
       const attainment = me?.quota_monthly > 0 ? Math.round(((stats.won_value || 0) / me.quota_monthly) * 100) : null;
@@ -550,7 +552,7 @@ export const routes2: Route[] = [
     handler: async ({ env, user }) => {
       requireUser({ env, user } as Ctx);
       const settings = await getSettings(env);
-      return json({ settings });
+      return json({ settings: redactSettings(settings) });
     },
   },
   {
@@ -583,15 +585,19 @@ export const routes2: Route[] = [
       requireUser({ env, user } as Ctx);
       const status = query.get("status") || "";
       const params: unknown[] = [];
-      let clause = "1=1";
-      if (status) { clause = "o.status = ?"; params.push(status); }
-      const rows = await all(env, `SELECT o.*, c.name AS contact_name FROM orders o
+      let clause = "o.deleted_at IS NULL";
+      if (status) { clause = "o.status = ? AND o.deleted_at IS NULL"; params.push(status); }
+      const rows = await all(env, `SELECT o.*, c.name AS contact_name,
+          (SELECT COALESCE(json_group_array(json_object('name', oi.description, 'qty', oi.qty, 'price', oi.unit_price)), json('[]'))
+             FROM order_items oi WHERE oi.order_id = o.id) AS items_json
+        FROM orders o
         LEFT JOIN contacts c ON c.id = o.contact_id WHERE ${clause} ORDER BY o.created_at DESC LIMIT 200`, params);
       const counts = await one<any>(env, `SELECT COUNT(*) AS total,
           SUM(CASE WHEN status = 'new' THEN 1 ELSE 0 END) AS new_count,
           SUM(CASE WHEN status = 'processing' THEN 1 ELSE 0 END) AS processing,
           SUM(CASE WHEN status = 'fulfilled' THEN 1 ELSE 0 END) AS fulfilled,
-          COALESCE(SUM(CASE WHEN status != 'cancelled' THEN total ELSE 0 END),0) AS revenue FROM orders`);
+          COALESCE(SUM(CASE WHEN status != 'cancelled' THEN total ELSE 0 END),0) AS revenue
+          FROM orders WHERE deleted_at IS NULL`);
       return json({ rows, counts });
     },
   },
@@ -602,7 +608,7 @@ export const routes2: Route[] = [
       requireUser({ env, user } as Ctx);
       if (!(await can(env, user, "edit_records"))) return fail("forbidden", 403);
       if (!body?.status) return fail("status_required");
-      await exec(env, "UPDATE orders SET status = ? WHERE id = ?", [body.status, params.id]);
+      await exec(env, "UPDATE orders SET status = ? WHERE id = ? AND deleted_at IS NULL", [body.status, params.id]);
       return json({ ok: true });
     },
   },
@@ -612,7 +618,7 @@ export const routes2: Route[] = [
     handler: async ({ env, user, params }) => {
       requireUser({ env, user } as Ctx);
       if (!(await can(env, user, "delete_records"))) return fail("forbidden", 403);
-      await exec(env, "DELETE FROM orders WHERE id = ?", [params.id]);
+      await exec(env, "UPDATE orders SET deleted_at = ?, deleted_by = ? WHERE id = ?", [nowIso(), user.id, params.id]);
       return json({ ok: true });
     },
   },
@@ -653,6 +659,8 @@ export const routes2: Route[] = [
     method: "POST",
     path: "/api/public/orders",
     handler: async ({ env, req, body }) => {
+      const limit = await rateLimit(env, `storefront-order:${clientIp(req)}`, 20, 600);
+      if (!limit.allowed) return json({ error: "too_many_requests", retry_after: limit.retry_after }, 429);
       const settings = await getSettings(env);
       const accepted = [settings.storefront_api_key, settings.storefront_public_key].filter(Boolean);
       const provided = req.headers.get("x-nexora-key") || body?.key || "";
@@ -663,7 +671,7 @@ export const routes2: Route[] = [
       const customerName = String(body?.customer?.name || "").trim();
       const email = String(body?.customer?.email || "").trim().toLowerCase();
       if (!customerName || !email) return fail("customer_required");
-      let contact = await one<any>(env, "SELECT id FROM contacts WHERE lower(email) = ?", [email]);
+      let contact = await one<any>(env, "SELECT id FROM contacts WHERE lower(email) = ? AND deleted_at IS NULL", [email]);
       const statements: Stmt[] = [];
       let contactId = contact?.id;
       if (!contactId) {
@@ -678,11 +686,18 @@ export const routes2: Route[] = [
       const orderId = uid("ord");
       const number = `SO-${new Date().getFullYear()}-${Math.floor(1000 + Math.random() * 9000)}`;
       statements.push({
-        sql: `INSERT INTO orders (id,number,contact_id,customer_name,customer_email,customer_phone,address,city,channel,total,currency,status,items_json,note,source,created_at,is_demo)
-              VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,0)`,
+        sql: `INSERT INTO orders (id,number,contact_id,customer_name,customer_email,customer_phone,address,city,channel,total,currency,status,note,source,created_at,is_demo)
+              VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,0)`,
         params: [orderId, number, contactId, customerName, email, body?.customer?.phone || "", body?.customer?.address || "",
           body?.customer?.city || "", body?.channel || "storefront", total, body?.currency || settings.storefront_currency,
-          "new", JSON.stringify(items), body?.note || "", "website", nowIso()],
+          "new", body?.note || "", "website", nowIso()],
+      });
+      items.forEach((item: any, index: number) => {
+        statements.push({
+          sql: "INSERT INTO order_items (id,order_id,description,qty,unit_price,position) VALUES (?,?,?,?,?,?)",
+          params: [uid("oit"), orderId, String(item?.name || item?.description || "Item"), Number(item?.qty || 1),
+            Number(item?.price || 0), index],
+        });
       });
       statements.push({
         sql: "INSERT INTO activity (id,actor_id,kind,subject,entity_type,entity_id,created_at) VALUES (?,?,?,?,?,?,?)",

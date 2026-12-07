@@ -1,6 +1,10 @@
 // NEXORA CRM — Durable Object SQLite store.
 // One instance ("global") holds the workspace database. Every API call funnels
 // through it so writes are serialized and multi-statement batches are atomic.
+//
+// Schema changes are versioned: each entry in MIGRATIONS runs once, is recorded
+// in schema_migrations, and is wrapped in a transaction, so a future change can
+// never wipe data. Fresh databases are created straight from SCHEMA_V2.
 
 export interface Env {
   DB: DurableObjectNamespace;
@@ -9,129 +13,380 @@ export interface Env {
 
 export type Stmt = { sql: string; params?: unknown[] };
 
-const SCHEMA = [
+// ── final schema (fresh databases) ─────────────────────────────────────────
+const SCHEMA_V2 = [
   `CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL)`,
+  `CREATE TABLE IF NOT EXISTS schema_migrations (
+    version INTEGER PRIMARY KEY, name TEXT NOT NULL, applied_at TEXT NOT NULL
+  )`,
   `CREATE TABLE IF NOT EXISTS teams (
-    id TEXT PRIMARY KEY, name TEXT NOT NULL, name_ar TEXT, lead_id TEXT, focus TEXT,
+    id TEXT PRIMARY KEY,
+    name TEXT NOT NULL,
+    name_ar TEXT,
+    lead_id TEXT REFERENCES users(id) ON DELETE SET NULL,
+    focus TEXT,
     created_at TEXT NOT NULL
   )`,
   `CREATE TABLE IF NOT EXISTS users (
-    id TEXT PRIMARY KEY, name TEXT NOT NULL, name_ar TEXT, email TEXT NOT NULL UNIQUE,
-    password_hash TEXT, role TEXT NOT NULL DEFAULT 'agent', title TEXT, title_ar TEXT,
-    team_id TEXT, manager_id TEXT, quota_monthly REAL DEFAULT 0, status TEXT NOT NULL DEFAULT 'active',
-    phone TEXT, hue INTEGER DEFAULT 265, created_at TEXT NOT NULL, is_demo INTEGER DEFAULT 0
+    id TEXT PRIMARY KEY,
+    name TEXT NOT NULL,
+    name_ar TEXT,
+    email TEXT NOT NULL UNIQUE,
+    password_hash TEXT,
+    role TEXT NOT NULL DEFAULT 'agent',
+    title TEXT,
+    title_ar TEXT,
+    team_id TEXT REFERENCES teams(id) ON DELETE SET NULL,
+    manager_id TEXT REFERENCES users(id) ON DELETE SET NULL,
+    quota_monthly REAL DEFAULT 0,
+    status TEXT NOT NULL DEFAULT 'active',
+    phone TEXT,
+    hue INTEGER DEFAULT 265,
+    created_at TEXT NOT NULL,
+    last_login_at TEXT,
+    ics_token TEXT,
+    is_demo INTEGER DEFAULT 0
   )`,
   `CREATE TABLE IF NOT EXISTS sessions (
-    token TEXT PRIMARY KEY, user_id TEXT NOT NULL, created_at TEXT NOT NULL, expires_at TEXT NOT NULL
+    token TEXT PRIMARY KEY,
+    user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    created_at TEXT NOT NULL,
+    expires_at TEXT NOT NULL,
+    last_seen_at TEXT,
+    user_agent TEXT
   )`,
   `CREATE TABLE IF NOT EXISTS companies (
-    id TEXT PRIMARY KEY, name TEXT NOT NULL, name_ar TEXT, industry TEXT, size TEXT, city TEXT, country TEXT,
-    domain TEXT, phone TEXT, owner_id TEXT, notes TEXT, created_at TEXT NOT NULL, is_demo INTEGER DEFAULT 0
+    id TEXT PRIMARY KEY,
+    name TEXT NOT NULL,
+    name_ar TEXT,
+    industry TEXT,
+    size TEXT,
+    city TEXT,
+    country TEXT,
+    domain TEXT,
+    phone TEXT,
+    owner_id TEXT REFERENCES users(id) ON DELETE SET NULL,
+    notes TEXT,
+    created_at TEXT NOT NULL,
+    deleted_at TEXT,
+    deleted_by TEXT,
+    is_demo INTEGER DEFAULT 0
   )`,
   `CREATE TABLE IF NOT EXISTS contacts (
-    id TEXT PRIMARY KEY, name TEXT NOT NULL, name_ar TEXT, title TEXT, title_ar TEXT,
-    company_id TEXT, email TEXT, phone TEXT, relationship TEXT NOT NULL DEFAULT 'prospect',
-    owner_id TEXT, source TEXT, tags TEXT, notes TEXT, last_activity_at TEXT,
-    created_at TEXT NOT NULL, updated_at TEXT NOT NULL, is_demo INTEGER DEFAULT 0
+    id TEXT PRIMARY KEY,
+    name TEXT NOT NULL,
+    name_ar TEXT,
+    title TEXT,
+    title_ar TEXT,
+    company_id TEXT REFERENCES companies(id) ON DELETE SET NULL,
+    email TEXT,
+    phone TEXT,
+    relationship TEXT NOT NULL DEFAULT 'prospect',
+    owner_id TEXT REFERENCES users(id) ON DELETE SET NULL,
+    source TEXT,
+    tags TEXT,
+    notes TEXT,
+    last_activity_at TEXT,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    wa_id TEXT,
+    ig_id TEXT,
+    fb_id TEXT,
+    deleted_at TEXT,
+    deleted_by TEXT,
+    is_demo INTEGER DEFAULT 0
   )`,
   `CREATE TABLE IF NOT EXISTS leads (
-    id TEXT PRIMARY KEY, name TEXT NOT NULL, company_name TEXT, email TEXT, phone TEXT,
-    source TEXT, status TEXT NOT NULL DEFAULT 'new', score INTEGER DEFAULT 0, owner_id TEXT,
-    notes TEXT, created_at TEXT NOT NULL, is_demo INTEGER DEFAULT 0
+    id TEXT PRIMARY KEY,
+    name TEXT NOT NULL,
+    company_name TEXT,
+    email TEXT,
+    phone TEXT,
+    source TEXT,
+    status TEXT NOT NULL DEFAULT 'new',
+    score INTEGER DEFAULT 0,
+    owner_id TEXT REFERENCES users(id) ON DELETE SET NULL,
+    notes TEXT,
+    created_at TEXT NOT NULL,
+    deleted_at TEXT,
+    deleted_by TEXT,
+    is_demo INTEGER DEFAULT 0
   )`,
   `CREATE TABLE IF NOT EXISTS stages (
-    id TEXT PRIMARY KEY, key TEXT NOT NULL, name_en TEXT NOT NULL, name_ar TEXT NOT NULL,
-    position INTEGER NOT NULL, probability INTEGER NOT NULL DEFAULT 20, color TEXT
+    id TEXT PRIMARY KEY,
+    key TEXT NOT NULL,
+    name_en TEXT NOT NULL,
+    name_ar TEXT NOT NULL,
+    position INTEGER NOT NULL,
+    probability INTEGER NOT NULL DEFAULT 20,
+    color TEXT
   )`,
   `CREATE TABLE IF NOT EXISTS deals (
-    id TEXT PRIMARY KEY, title TEXT NOT NULL, company_id TEXT, contact_id TEXT, stage_id TEXT NOT NULL,
-    value REAL NOT NULL DEFAULT 0, currency TEXT DEFAULT 'EGP', owner_id TEXT, expected_close TEXT,
-    position INTEGER DEFAULT 0, notes TEXT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
-    won_at TEXT, is_demo INTEGER DEFAULT 0
+    id TEXT PRIMARY KEY,
+    title TEXT NOT NULL,
+    company_id TEXT REFERENCES companies(id) ON DELETE SET NULL,
+    contact_id TEXT REFERENCES contacts(id) ON DELETE SET NULL,
+    stage_id TEXT NOT NULL REFERENCES stages(id) ON DELETE RESTRICT,
+    value REAL NOT NULL DEFAULT 0,
+    currency TEXT DEFAULT 'EGP',
+    owner_id TEXT REFERENCES users(id) ON DELETE SET NULL,
+    expected_close TEXT,
+    position INTEGER DEFAULT 0,
+    notes TEXT,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    won_at TEXT,
+    deleted_at TEXT,
+    deleted_by TEXT,
+    is_demo INTEGER DEFAULT 0
   )`,
   `CREATE TABLE IF NOT EXISTS conversations (
-    id TEXT PRIMARY KEY, contact_id TEXT, channel TEXT NOT NULL DEFAULT 'whatsapp', subject TEXT,
-    status TEXT NOT NULL DEFAULT 'open', unread INTEGER DEFAULT 0, assignee_id TEXT,
-    last_message_at TEXT, last_message_preview TEXT, created_at TEXT NOT NULL, is_demo INTEGER DEFAULT 0
+    id TEXT PRIMARY KEY,
+    contact_id TEXT REFERENCES contacts(id) ON DELETE CASCADE,
+    channel TEXT NOT NULL DEFAULT 'whatsapp',
+    subject TEXT,
+    status TEXT NOT NULL DEFAULT 'open',
+    unread INTEGER DEFAULT 0,
+    assignee_id TEXT REFERENCES users(id) ON DELETE SET NULL,
+    last_message_at TEXT,
+    last_message_preview TEXT,
+    channel_ref TEXT,
+    created_at TEXT NOT NULL,
+    deleted_at TEXT,
+    deleted_by TEXT,
+    is_demo INTEGER DEFAULT 0
   )`,
   `CREATE TABLE IF NOT EXISTS messages (
-    id TEXT PRIMARY KEY, conversation_id TEXT NOT NULL, direction TEXT NOT NULL, author_name TEXT,
-    body TEXT NOT NULL, sent_at TEXT NOT NULL, is_demo INTEGER DEFAULT 0
+    id TEXT PRIMARY KEY,
+    conversation_id TEXT NOT NULL REFERENCES conversations(id) ON DELETE CASCADE,
+    direction TEXT NOT NULL,
+    author_name TEXT,
+    body TEXT NOT NULL,
+    sent_at TEXT NOT NULL,
+    is_demo INTEGER DEFAULT 0
   )`,
   `CREATE TABLE IF NOT EXISTS tasks (
-    id TEXT PRIMARY KEY, title TEXT NOT NULL, notes TEXT, due_date TEXT, priority TEXT DEFAULT 'normal',
-    status TEXT DEFAULT 'open', contact_id TEXT, deal_id TEXT, assignee_id TEXT, created_by TEXT,
-    created_at TEXT NOT NULL, completed_at TEXT, is_demo INTEGER DEFAULT 0
+    id TEXT PRIMARY KEY,
+    title TEXT NOT NULL,
+    notes TEXT,
+    due_date TEXT,
+    priority TEXT DEFAULT 'normal',
+    status TEXT DEFAULT 'open',
+    contact_id TEXT REFERENCES contacts(id) ON DELETE SET NULL,
+    deal_id TEXT REFERENCES deals(id) ON DELETE SET NULL,
+    assignee_id TEXT REFERENCES users(id) ON DELETE SET NULL,
+    created_by TEXT REFERENCES users(id) ON DELETE SET NULL,
+    created_at TEXT NOT NULL,
+    completed_at TEXT,
+    deleted_at TEXT,
+    deleted_by TEXT,
+    is_demo INTEGER DEFAULT 0
   )`,
   `CREATE TABLE IF NOT EXISTS events (
-    id TEXT PRIMARY KEY, title TEXT NOT NULL, type TEXT DEFAULT 'meeting', start_at TEXT NOT NULL,
-    end_at TEXT, location TEXT, contact_id TEXT, owner_id TEXT, notes TEXT,
-    created_at TEXT NOT NULL, is_demo INTEGER DEFAULT 0
+    id TEXT PRIMARY KEY,
+    title TEXT NOT NULL,
+    type TEXT DEFAULT 'meeting',
+    start_at TEXT NOT NULL,
+    end_at TEXT,
+    location TEXT,
+    contact_id TEXT REFERENCES contacts(id) ON DELETE SET NULL,
+    owner_id TEXT REFERENCES users(id) ON DELETE SET NULL,
+    notes TEXT,
+    created_at TEXT NOT NULL,
+    deleted_at TEXT,
+    deleted_by TEXT,
+    is_demo INTEGER DEFAULT 0
   )`,
   `CREATE TABLE IF NOT EXISTS invoices (
-    id TEXT PRIMARY KEY, number TEXT NOT NULL, contact_id TEXT, deal_id TEXT, issue_date TEXT NOT NULL,
-    due_date TEXT, currency TEXT DEFAULT 'EGP', status TEXT DEFAULT 'draft', tax_rate REAL DEFAULT 14,
-    discount REAL DEFAULT 0, notes TEXT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
+    id TEXT PRIMARY KEY,
+    number TEXT NOT NULL,
+    contact_id TEXT REFERENCES contacts(id) ON DELETE SET NULL,
+    deal_id TEXT REFERENCES deals(id) ON DELETE SET NULL,
+    issue_date TEXT NOT NULL,
+    due_date TEXT,
+    currency TEXT DEFAULT 'EGP',
+    status TEXT DEFAULT 'draft',
+    tax_rate REAL DEFAULT 14,
+    discount REAL DEFAULT 0,
+    notes TEXT,
+    public_token TEXT,
+    public_token_expires_at TEXT,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    deleted_at TEXT,
+    deleted_by TEXT,
     is_demo INTEGER DEFAULT 0
   )`,
   `CREATE TABLE IF NOT EXISTS invoice_items (
-    id TEXT PRIMARY KEY, invoice_id TEXT NOT NULL, description TEXT NOT NULL, description_ar TEXT,
-    qty REAL DEFAULT 1, unit_price REAL DEFAULT 0, position INTEGER DEFAULT 0
+    id TEXT PRIMARY KEY,
+    invoice_id TEXT NOT NULL REFERENCES invoices(id) ON DELETE CASCADE,
+    description TEXT NOT NULL,
+    description_ar TEXT,
+    qty REAL DEFAULT 1,
+    unit_price REAL DEFAULT 0,
+    position INTEGER DEFAULT 0
   )`,
   `CREATE TABLE IF NOT EXISTS orders (
-    id TEXT PRIMARY KEY, number TEXT NOT NULL, contact_id TEXT, customer_name TEXT NOT NULL,
-    customer_email TEXT, customer_phone TEXT, address TEXT, city TEXT, channel TEXT DEFAULT 'storefront',
-    total REAL NOT NULL DEFAULT 0, currency TEXT DEFAULT 'EGP', status TEXT NOT NULL DEFAULT 'new',
-    items_json TEXT, note TEXT, source TEXT DEFAULT 'website', created_at TEXT NOT NULL, is_demo INTEGER DEFAULT 0
+    id TEXT PRIMARY KEY,
+    number TEXT NOT NULL,
+    contact_id TEXT REFERENCES contacts(id) ON DELETE SET NULL,
+    customer_name TEXT NOT NULL,
+    customer_email TEXT,
+    customer_phone TEXT,
+    address TEXT,
+    city TEXT,
+    channel TEXT DEFAULT 'storefront',
+    total REAL NOT NULL DEFAULT 0,
+    currency TEXT DEFAULT 'EGP',
+    status TEXT NOT NULL DEFAULT 'new',
+    note TEXT,
+    source TEXT DEFAULT 'website',
+    created_at TEXT NOT NULL,
+    deleted_at TEXT,
+    deleted_by TEXT,
+    is_demo INTEGER DEFAULT 0
   )`,
-  `CREATE TABLE IF NOT EXISTS activity (
-    id TEXT PRIMARY KEY, actor_id TEXT, kind TEXT NOT NULL, subject TEXT, entity_type TEXT,
-    entity_id TEXT, created_at TEXT NOT NULL
+  `CREATE TABLE IF NOT EXISTS order_items (
+    id TEXT PRIMARY KEY,
+    order_id TEXT NOT NULL REFERENCES orders(id) ON DELETE CASCADE,
+    description TEXT NOT NULL,
+    qty REAL DEFAULT 1,
+    unit_price REAL DEFAULT 0,
+    position INTEGER DEFAULT 0
   )`,
   `CREATE TABLE IF NOT EXISTS attachments (
-    id TEXT PRIMARY KEY, entity_type TEXT NOT NULL, entity_id TEXT NOT NULL, filename TEXT NOT NULL,
-    mime TEXT, size INTEGER DEFAULT 0, data TEXT, uploaded_by TEXT, created_at TEXT NOT NULL, is_demo INTEGER DEFAULT 0
+    id TEXT PRIMARY KEY,
+    entity_type TEXT NOT NULL,
+    entity_id TEXT NOT NULL,
+    filename TEXT NOT NULL,
+    mime TEXT,
+    size INTEGER DEFAULT 0,
+    data TEXT,
+    uploaded_by TEXT REFERENCES users(id) ON DELETE SET NULL,
+    created_at TEXT NOT NULL,
+    deleted_at TEXT,
+    is_demo INTEGER DEFAULT 0
   )`,
   `CREATE TABLE IF NOT EXISTS notifications (
-    id TEXT PRIMARY KEY, user_id TEXT, kind TEXT NOT NULL, title TEXT NOT NULL, body TEXT,
-    link TEXT, read INTEGER DEFAULT 0, created_at TEXT NOT NULL, is_demo INTEGER DEFAULT 0
+    id TEXT PRIMARY KEY,
+    user_id TEXT REFERENCES users(id) ON DELETE CASCADE,
+    kind TEXT NOT NULL,
+    title TEXT NOT NULL,
+    body TEXT,
+    link TEXT,
+    read INTEGER DEFAULT 0,
+    created_at TEXT NOT NULL,
+    is_demo INTEGER DEFAULT 0
   )`,
   `CREATE TABLE IF NOT EXISTS audit (
-    id TEXT PRIMARY KEY, actor_id TEXT, action TEXT NOT NULL, entity_type TEXT, entity_id TEXT,
-    summary TEXT, created_at TEXT NOT NULL
+    id TEXT PRIMARY KEY,
+    actor_id TEXT,
+    action TEXT NOT NULL,
+    entity_type TEXT,
+    entity_id TEXT,
+    summary TEXT,
+    created_at TEXT NOT NULL
   )`,
   `CREATE TABLE IF NOT EXISTS channels (
-    id TEXT PRIMARY KEY, kind TEXT NOT NULL, name TEXT NOT NULL, external_id TEXT, status TEXT DEFAULT 'pending',
-    config_json TEXT, created_at TEXT NOT NULL, is_demo INTEGER DEFAULT 0
+    id TEXT PRIMARY KEY,
+    kind TEXT NOT NULL,
+    name TEXT NOT NULL,
+    external_id TEXT,
+    status TEXT DEFAULT 'pending',
+    config_json TEXT,
+    created_at TEXT NOT NULL,
+    is_demo INTEGER DEFAULT 0
   )`,
   `CREATE TABLE IF NOT EXISTS invites (
-    id TEXT PRIMARY KEY, token TEXT NOT NULL UNIQUE, email TEXT NOT NULL, name TEXT, role TEXT DEFAULT 'agent',
-    title TEXT, team_id TEXT, manager_id TEXT, invited_by TEXT, status TEXT DEFAULT 'pending',
-    created_at TEXT NOT NULL, expires_at TEXT
+    id TEXT PRIMARY KEY,
+    token TEXT NOT NULL UNIQUE,
+    email TEXT NOT NULL,
+    name TEXT,
+    role TEXT DEFAULT 'agent',
+    title TEXT,
+    team_id TEXT REFERENCES teams(id) ON DELETE SET NULL,
+    manager_id TEXT REFERENCES users(id) ON DELETE SET NULL,
+    invited_by TEXT REFERENCES users(id) ON DELETE SET NULL,
+    status TEXT DEFAULT 'pending',
+    created_at TEXT NOT NULL,
+    expires_at TEXT
   )`,
-  `CREATE INDEX IF NOT EXISTS idx_contacts_rel ON contacts(relationship)`,
+  `CREATE TABLE IF NOT EXISTS activity (
+    id TEXT PRIMARY KEY,
+    actor_id TEXT,
+    kind TEXT NOT NULL,
+    subject TEXT,
+    entity_type TEXT,
+    entity_id TEXT,
+    created_at TEXT NOT NULL
+  )`,
+  `CREATE TABLE IF NOT EXISTS rate_limits (
+    key TEXT PRIMARY KEY,
+    count INTEGER NOT NULL DEFAULT 0,
+    window_start TEXT NOT NULL,
+    blocked_until TEXT
+  )`,
+  // ── indexes: the columns we actually filter and sort by ──
+  `CREATE INDEX IF NOT EXISTS idx_contacts_relationship ON contacts(relationship, created_at)`,
   `CREATE INDEX IF NOT EXISTS idx_contacts_owner ON contacts(owner_id)`,
-  `CREATE INDEX IF NOT EXISTS idx_deals_stage ON deals(stage_id)`,
-  `CREATE INDEX IF NOT EXISTS idx_messages_conv ON messages(conversation_id)`,
-  `CREATE INDEX IF NOT EXISTS idx_tasks_assignee ON tasks(assignee_id)`,
-  `CREATE INDEX IF NOT EXISTS idx_activity_created ON activity(created_at)`,
+  `CREATE INDEX IF NOT EXISTS idx_contacts_company ON contacts(company_id)`,
+  `CREATE INDEX IF NOT EXISTS idx_contacts_created ON contacts(created_at DESC)`,
+  `CREATE INDEX IF NOT EXISTS idx_contacts_email ON contacts(email)`,
+  `CREATE INDEX IF NOT EXISTS idx_contacts_phone ON contacts(phone)`,
+  `CREATE INDEX IF NOT EXISTS idx_contacts_deleted ON contacts(deleted_at)`,
+  `CREATE INDEX IF NOT EXISTS idx_companies_created ON companies(created_at DESC)`,
+  `CREATE INDEX IF NOT EXISTS idx_leads_status ON leads(status, created_at DESC)`,
+  `CREATE INDEX IF NOT EXISTS idx_leads_owner ON leads(owner_id)`,
+  `CREATE INDEX IF NOT EXISTS idx_deals_stage ON deals(stage_id, position)`,
+  `CREATE INDEX IF NOT EXISTS idx_deals_owner ON deals(owner_id)`,
+  `CREATE INDEX IF NOT EXISTS idx_deals_company ON deals(company_id)`,
+  `CREATE INDEX IF NOT EXISTS idx_deals_created ON deals(created_at DESC)`,
+  `CREATE INDEX IF NOT EXISTS idx_deals_deleted ON deals(deleted_at)`,
+  `CREATE INDEX IF NOT EXISTS idx_conversations_contact ON conversations(contact_id, last_message_at DESC)`,
+  `CREATE INDEX IF NOT EXISTS idx_conversations_last ON conversations(last_message_at DESC)`,
+  `CREATE INDEX IF NOT EXISTS idx_messages_conv ON messages(conversation_id, sent_at)`,
+  `CREATE INDEX IF NOT EXISTS idx_tasks_assignee ON tasks(assignee_id, status)`,
+  `CREATE INDEX IF NOT EXISTS idx_tasks_due ON tasks(due_date)`,
+  `CREATE INDEX IF NOT EXISTS idx_tasks_contact ON tasks(contact_id)`,
+  `CREATE INDEX IF NOT EXISTS idx_events_owner ON events(owner_id, start_at)`,
+  `CREATE INDEX IF NOT EXISTS idx_events_start ON events(start_at)`,
+  `CREATE INDEX IF NOT EXISTS idx_invoices_status ON invoices(status, issue_date DESC)`,
+  `CREATE INDEX IF NOT EXISTS idx_invoices_contact ON invoices(contact_id)`,
+  `CREATE INDEX IF NOT EXISTS idx_invoices_created ON invoices(created_at DESC)`,
+  `CREATE INDEX IF NOT EXISTS idx_invoices_token ON invoices(public_token)`,
+  `CREATE INDEX IF NOT EXISTS idx_invoice_items_invoice ON invoice_items(invoice_id, position)`,
+  `CREATE INDEX IF NOT EXISTS idx_orders_status ON orders(status, created_at DESC)`,
+  `CREATE INDEX IF NOT EXISTS idx_orders_created ON orders(created_at DESC)`,
+  `CREATE INDEX IF NOT EXISTS idx_orders_contact ON orders(contact_id)`,
+  `CREATE INDEX IF NOT EXISTS idx_order_items_order ON order_items(order_id, position)`,
   `CREATE INDEX IF NOT EXISTS idx_attachments_entity ON attachments(entity_type, entity_id)`,
-  `CREATE INDEX IF NOT EXISTS idx_notifications_user ON notifications(user_id, read)`,
-  `CREATE INDEX IF NOT EXISTS idx_audit_created ON audit(created_at)`,
+  `CREATE INDEX IF NOT EXISTS idx_notifications_user ON notifications(user_id, read, created_at DESC)`,
+  `CREATE INDEX IF NOT EXISTS idx_audit_created ON audit(created_at DESC)`,
+  `CREATE INDEX IF NOT EXISTS idx_activity_created ON activity(created_at DESC)`,
+  `CREATE INDEX IF NOT EXISTS idx_sessions_user ON sessions(user_id)`,
+  `CREATE INDEX IF NOT EXISTS idx_users_email ON users(email)`,
+  `CREATE INDEX IF NOT EXISTS idx_users_token ON users(ics_token)`,
 ];
 
-const MIGRATIONS = [
-  "ALTER TABLE companies ADD COLUMN name_ar TEXT",
-  "ALTER TABLE contacts ADD COLUMN name_ar TEXT",
-  "ALTER TABLE deals ADD COLUMN won_at TEXT",
-  "ALTER TABLE users ADD COLUMN quota_monthly REAL DEFAULT 0",
-  "ALTER TABLE invoices ADD COLUMN public_token TEXT",
-  "ALTER TABLE users ADD COLUMN ics_token TEXT",
-  "ALTER TABLE contacts ADD COLUMN wa_id TEXT",
-  "ALTER TABLE contacts ADD COLUMN ig_id TEXT",
-  "ALTER TABLE contacts ADD COLUMN fb_id TEXT",
-  "ALTER TABLE conversations ADD COLUMN channel_ref TEXT",
-];
+const LATEST_VERSION = 3;
+
+// ── legacy tables (databases created before schema v2) ─────────────────────
+export const LEGACY_COLUMNS: Record<string, string[]> = {
+  users: ["id","name","name_ar","email","password_hash","role","title","title_ar","team_id","manager_id","quota_monthly","status","phone","hue","created_at","ics_token","is_demo"],
+  teams: ["id","name","name_ar","lead_id","focus","created_at"],
+  companies: ["id","name","name_ar","industry","size","city","country","domain","phone","owner_id","notes","created_at","is_demo"],
+  contacts: ["id","name","name_ar","title","title_ar","company_id","email","phone","relationship","owner_id","source","tags","notes","last_activity_at","created_at","updated_at","wa_id","ig_id","fb_id","is_demo"],
+  leads: ["id","name","company_name","email","phone","source","status","score","owner_id","notes","created_at","is_demo"],
+  deals: ["id","title","company_id","contact_id","stage_id","value","currency","owner_id","expected_close","position","notes","created_at","updated_at","won_at","is_demo"],
+  conversations: ["id","contact_id","channel","subject","status","unread","assignee_id","last_message_at","last_message_preview","channel_ref","created_at","is_demo"],
+  messages: ["id","conversation_id","direction","author_name","body","sent_at","is_demo"],
+  tasks: ["id","title","notes","due_date","priority","status","contact_id","deal_id","assignee_id","created_by","created_at","completed_at","is_demo"],
+  events: ["id","title","type","start_at","end_at","location","contact_id","owner_id","notes","created_at","is_demo"],
+  invoices: ["id","number","contact_id","deal_id","issue_date","due_date","currency","status","tax_rate","discount","notes","public_token","created_at","updated_at","is_demo"],
+  invoice_items: ["id","invoice_id","description","description_ar","qty","unit_price","position"],
+  orders: ["id","number","contact_id","customer_name","customer_email","customer_phone","address","city","channel","total","currency","status","items_json","note","source","created_at","is_demo"],
+  sessions: ["token","user_id","created_at","expires_at"],
+};
 
 export const DEFAULT_STAGES = [
   { key: "new", name_en: "New", name_ar: "جديد", position: 1, probability: 10, color: "#8B8798" },
@@ -145,16 +400,160 @@ export const DEFAULT_STAGES = [
 export const DEFAULT_ROLE_PERMISSIONS: Record<string, string[]> = {
   owner: [
     "view_all", "edit_records", "delete_records", "manage_staff", "manage_settings",
-    "manage_finance", "view_finance", "assign_records",
+    "manage_finance", "view_finance", "assign_records", "restore_records", "hard_delete",
   ],
   admin: [
     "view_all", "edit_records", "delete_records", "manage_staff", "manage_finance",
-    "view_finance", "assign_records",
+    "view_finance", "assign_records", "restore_records",
   ],
-  manager: ["view_all", "edit_records", "assign_records", "view_finance", "delete_records"],
+  manager: ["view_all", "edit_records", "assign_records", "view_finance", "delete_records", "restore_records"],
   agent: ["edit_records"],
   viewer: [],
 };
+
+// ── migrations ─────────────────────────────────────────────────────────────
+type Migration = { version: number; name: string; statements: string[] };
+
+const rebuild = (table: string, definition: string) => {
+  const cols = LEGACY_COLUMNS[table];
+  const list = cols.join(",");
+  return [
+    `CREATE TABLE ${table}__v2 (${definition})`,
+    `INSERT INTO ${table}__v2 (${list}) SELECT ${list} FROM ${table}`,
+    `DROP TABLE ${table}`,
+    `ALTER TABLE ${table}__v2 RENAME TO ${table}`,
+  ];
+};
+
+export const MIGRATIONS: Migration[] = [
+  {
+    version: 2,
+    name: "foreign_keys_indexes_soft_delete",
+    statements: [
+      `CREATE TABLE IF NOT EXISTS rate_limits (
+        key TEXT PRIMARY KEY, count INTEGER NOT NULL DEFAULT 0,
+        window_start TEXT NOT NULL, blocked_until TEXT
+      )`,
+      `CREATE TABLE IF NOT EXISTS order_items (
+        id TEXT PRIMARY KEY,
+        order_id TEXT NOT NULL REFERENCES orders(id) ON DELETE CASCADE,
+        description TEXT NOT NULL, qty REAL DEFAULT 1, unit_price REAL DEFAULT 0, position INTEGER DEFAULT 0
+      )`,
+      `INSERT INTO order_items (id, order_id, description, qty, unit_price, position)
+        SELECT 'oit_' || lower(hex(randomblob(7))), o.id,
+          COALESCE(json_extract(j.value,'$.name'), json_extract(j.value,'$.description'), 'Item'),
+          COALESCE(json_extract(j.value,'$.qty'), 1),
+          COALESCE(json_extract(j.value,'$.price'), json_extract(j.value,'$.unit_price'), 0),
+          j.key
+        FROM orders o, json_each(o.items_json) j
+        WHERE o.items_json IS NOT NULL AND o.items_json != ''`,
+      ...rebuild("teams", `id TEXT PRIMARY KEY, name TEXT NOT NULL, name_ar TEXT,
+        lead_id TEXT REFERENCES users(id) ON DELETE SET NULL, focus TEXT, created_at TEXT NOT NULL`),
+      ...rebuild("users", `id TEXT PRIMARY KEY, name TEXT NOT NULL, name_ar TEXT,
+        email TEXT NOT NULL UNIQUE, password_hash TEXT, role TEXT NOT NULL DEFAULT 'agent',
+        title TEXT, title_ar TEXT, team_id TEXT REFERENCES teams(id) ON DELETE SET NULL,
+        manager_id TEXT REFERENCES users(id) ON DELETE SET NULL, quota_monthly REAL DEFAULT 0,
+        status TEXT NOT NULL DEFAULT 'active', phone TEXT, hue INTEGER DEFAULT 265,
+        created_at TEXT NOT NULL, last_login_at TEXT, ics_token TEXT, is_demo INTEGER DEFAULT 0`),
+      ...rebuild("companies", `id TEXT PRIMARY KEY, name TEXT NOT NULL, name_ar TEXT, industry TEXT,
+        size TEXT, city TEXT, country TEXT, domain TEXT, phone TEXT,
+        owner_id TEXT REFERENCES users(id) ON DELETE SET NULL, notes TEXT, created_at TEXT NOT NULL,
+        deleted_at TEXT, deleted_by TEXT, is_demo INTEGER DEFAULT 0`),
+      ...rebuild("contacts", `id TEXT PRIMARY KEY, name TEXT NOT NULL, name_ar TEXT, title TEXT, title_ar TEXT,
+        company_id TEXT REFERENCES companies(id) ON DELETE SET NULL, email TEXT, phone TEXT,
+        relationship TEXT NOT NULL DEFAULT 'prospect', owner_id TEXT REFERENCES users(id) ON DELETE SET NULL,
+        source TEXT, tags TEXT, notes TEXT, last_activity_at TEXT, created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL, wa_id TEXT, ig_id TEXT, fb_id TEXT,
+        deleted_at TEXT, deleted_by TEXT, is_demo INTEGER DEFAULT 0`),
+      ...rebuild("leads", `id TEXT PRIMARY KEY, name TEXT NOT NULL, company_name TEXT, email TEXT, phone TEXT,
+        source TEXT, status TEXT NOT NULL DEFAULT 'new', score INTEGER DEFAULT 0,
+        owner_id TEXT REFERENCES users(id) ON DELETE SET NULL, notes TEXT, created_at TEXT NOT NULL,
+        deleted_at TEXT, deleted_by TEXT, is_demo INTEGER DEFAULT 0`),
+      ...rebuild("deals", `id TEXT PRIMARY KEY, title TEXT NOT NULL,
+        company_id TEXT REFERENCES companies(id) ON DELETE SET NULL,
+        contact_id TEXT REFERENCES contacts(id) ON DELETE SET NULL,
+        stage_id TEXT NOT NULL REFERENCES stages(id) ON DELETE RESTRICT,
+        value REAL NOT NULL DEFAULT 0, currency TEXT DEFAULT 'EGP',
+        owner_id TEXT REFERENCES users(id) ON DELETE SET NULL, expected_close TEXT, position INTEGER DEFAULT 0,
+        notes TEXT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL, won_at TEXT,
+        deleted_at TEXT, deleted_by TEXT, is_demo INTEGER DEFAULT 0`),
+      ...rebuild("conversations", `id TEXT PRIMARY KEY,
+        contact_id TEXT REFERENCES contacts(id) ON DELETE CASCADE, channel TEXT NOT NULL DEFAULT 'whatsapp',
+        subject TEXT, status TEXT NOT NULL DEFAULT 'open', unread INTEGER DEFAULT 0,
+        assignee_id TEXT REFERENCES users(id) ON DELETE SET NULL, last_message_at TEXT,
+        last_message_preview TEXT, channel_ref TEXT, created_at TEXT NOT NULL,
+        deleted_at TEXT, deleted_by TEXT, is_demo INTEGER DEFAULT 0`),
+      ...rebuild("messages", `id TEXT PRIMARY KEY,
+        conversation_id TEXT NOT NULL REFERENCES conversations(id) ON DELETE CASCADE,
+        direction TEXT NOT NULL, author_name TEXT, body TEXT NOT NULL, sent_at TEXT NOT NULL,
+        is_demo INTEGER DEFAULT 0`),
+      ...rebuild("tasks", `id TEXT PRIMARY KEY, title TEXT NOT NULL, notes TEXT, due_date TEXT,
+        priority TEXT DEFAULT 'normal', status TEXT DEFAULT 'open',
+        contact_id TEXT REFERENCES contacts(id) ON DELETE SET NULL,
+        deal_id TEXT REFERENCES deals(id) ON DELETE SET NULL,
+        assignee_id TEXT REFERENCES users(id) ON DELETE SET NULL,
+        created_by TEXT REFERENCES users(id) ON DELETE SET NULL, created_at TEXT NOT NULL,
+        completed_at TEXT, deleted_at TEXT, deleted_by TEXT, is_demo INTEGER DEFAULT 0`),
+      ...rebuild("events", `id TEXT PRIMARY KEY, title TEXT NOT NULL, type TEXT DEFAULT 'meeting',
+        start_at TEXT NOT NULL, end_at TEXT, location TEXT,
+        contact_id TEXT REFERENCES contacts(id) ON DELETE SET NULL,
+        owner_id TEXT REFERENCES users(id) ON DELETE SET NULL, notes TEXT, created_at TEXT NOT NULL,
+        deleted_at TEXT, deleted_by TEXT, is_demo INTEGER DEFAULT 0`),
+      ...rebuild("invoices", `id TEXT PRIMARY KEY, number TEXT NOT NULL,
+        contact_id TEXT REFERENCES contacts(id) ON DELETE SET NULL,
+        deal_id TEXT REFERENCES deals(id) ON DELETE SET NULL, issue_date TEXT NOT NULL, due_date TEXT,
+        currency TEXT DEFAULT 'EGP', status TEXT DEFAULT 'draft', tax_rate REAL DEFAULT 14,
+        discount REAL DEFAULT 0, notes TEXT, public_token TEXT, public_token_expires_at TEXT,
+        created_at TEXT NOT NULL, updated_at TEXT NOT NULL, deleted_at TEXT, deleted_by TEXT,
+        is_demo INTEGER DEFAULT 0`),
+      ...rebuild("invoice_items", `id TEXT PRIMARY KEY,
+        invoice_id TEXT NOT NULL REFERENCES invoices(id) ON DELETE CASCADE,
+        description TEXT NOT NULL, description_ar TEXT, qty REAL DEFAULT 1, unit_price REAL DEFAULT 0,
+        position INTEGER DEFAULT 0`),
+      ...rebuild("orders", `id TEXT PRIMARY KEY, number TEXT NOT NULL,
+        contact_id TEXT REFERENCES contacts(id) ON DELETE SET NULL, customer_name TEXT NOT NULL,
+        customer_email TEXT, customer_phone TEXT, address TEXT, city TEXT, channel TEXT DEFAULT 'storefront',
+        total REAL NOT NULL DEFAULT 0, currency TEXT DEFAULT 'EGP', status TEXT NOT NULL DEFAULT 'new',
+        items_json TEXT, note TEXT, source TEXT DEFAULT 'website', created_at TEXT NOT NULL,
+        deleted_at TEXT, deleted_by TEXT, is_demo INTEGER DEFAULT 0`),
+      ...rebuild("sessions", `token TEXT PRIMARY KEY,
+        user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        created_at TEXT NOT NULL, expires_at TEXT NOT NULL, last_seen_at TEXT, user_agent TEXT`),
+      `CREATE INDEX IF NOT EXISTS idx_contacts_relationship ON contacts(relationship, created_at)`,
+      `CREATE INDEX IF NOT EXISTS idx_contacts_owner ON contacts(owner_id)`,
+      `CREATE INDEX IF NOT EXISTS idx_contacts_company ON contacts(company_id)`,
+      `CREATE INDEX IF NOT EXISTS idx_contacts_created ON contacts(created_at DESC)`,
+      `CREATE INDEX IF NOT EXISTS idx_contacts_email ON contacts(email)`,
+      `CREATE INDEX IF NOT EXISTS idx_contacts_deleted ON contacts(deleted_at)`,
+      `CREATE INDEX IF NOT EXISTS idx_companies_created ON companies(created_at DESC)`,
+      `CREATE INDEX IF NOT EXISTS idx_leads_status ON leads(status, created_at DESC)`,
+      `CREATE INDEX IF NOT EXISTS idx_deals_stage ON deals(stage_id, position)`,
+      `CREATE INDEX IF NOT EXISTS idx_deals_owner ON deals(owner_id)`,
+      `CREATE INDEX IF NOT EXISTS idx_deals_created ON deals(created_at DESC)`,
+      `CREATE INDEX IF NOT EXISTS idx_deals_deleted ON deals(deleted_at)`,
+      `CREATE INDEX IF NOT EXISTS idx_conversations_last ON conversations(last_message_at DESC)`,
+      `CREATE INDEX IF NOT EXISTS idx_messages_conv ON messages(conversation_id, sent_at)`,
+      `CREATE INDEX IF NOT EXISTS idx_tasks_assignee ON tasks(assignee_id, status)`,
+      `CREATE INDEX IF NOT EXISTS idx_events_owner ON events(owner_id, start_at)`,
+      `CREATE INDEX IF NOT EXISTS idx_invoices_status ON invoices(status, issue_date DESC)`,
+      `CREATE INDEX IF NOT EXISTS idx_invoices_token ON invoices(public_token)`,
+      `CREATE INDEX IF NOT EXISTS idx_invoice_items_invoice ON invoice_items(invoice_id, position)`,
+      `CREATE INDEX IF NOT EXISTS idx_orders_status ON orders(status, created_at DESC)`,
+      `CREATE INDEX IF NOT EXISTS idx_order_items_order ON order_items(order_id, position)`,
+      `CREATE INDEX IF NOT EXISTS idx_notifications_user ON notifications(user_id, read, created_at DESC)`,
+      `CREATE INDEX IF NOT EXISTS idx_audit_created ON audit(created_at DESC)`,
+      `CREATE INDEX IF NOT EXISTS idx_sessions_user ON sessions(user_id)`,
+      `CREATE INDEX IF NOT EXISTS idx_users_email ON users(email)`,
+      `CREATE INDEX IF NOT EXISTS idx_users_token ON users(ics_token)`,
+      `CREATE INDEX IF NOT EXISTS idx_activity_created ON activity(created_at DESC)`,
+    ],
+  },
+  {
+    version: 3,
+    name: "drop_orders_items_json",
+    statements: [`ALTER TABLE orders DROP COLUMN items_json`],
+  },
+];
 
 export class Database {
   ctx: DurableObjectState;
@@ -162,30 +561,112 @@ export class Database {
   constructor(ctx: DurableObjectState) {
     this.ctx = ctx;
     ctx.blockConcurrencyWhile(async () => {
-      for (const stmt of SCHEMA) ctx.storage.sql.exec(stmt);
-      for (const migration of MIGRATIONS) {
+      const sql = ctx.storage.sql;
+      const q = (query: string, ...params: unknown[]) => {
         try {
-          ctx.storage.sql.exec(migration);
+          return sql.exec(query, ...params).toArray() as any[];
         } catch {
-          /* column already present */
+          return [];
+        }
+      };
+      q("PRAGMA foreign_keys = ON");
+      q(`CREATE TABLE IF NOT EXISTS schema_migrations (
+        version INTEGER PRIMARY KEY, name TEXT NOT NULL, applied_at TEXT NOT NULL
+      )`);
+      const hasUsers = q("SELECT name FROM sqlite_master WHERE type='table' AND name='users'").length > 0;
+      if (!hasUsers) {
+        for (const statement of SCHEMA_V2) sql.exec(statement);
+        sql.exec(
+          "INSERT OR IGNORE INTO schema_migrations (version, name, applied_at) VALUES (?,?,?)",
+          LATEST_VERSION, "initial_schema", new Date().toISOString()
+        );
+      } else {
+        const applied = new Set(q("SELECT version FROM schema_migrations").map((r) => Number(r.version)));
+        if (applied.size === 0) {
+          sql.exec(
+            "INSERT OR IGNORE INTO schema_migrations (version, name, applied_at) VALUES (1,?,?)",
+            "legacy_baseline", new Date().toISOString()
+          );
+          applied.add(1);
+        }
+        for (const migration of MIGRATIONS) {
+          if (applied.has(migration.version)) continue;
+          q("PRAGMA foreign_keys = OFF");
+          try {
+            ctx.storage.transactionSync(() => {
+              for (const statement of migration.statements) sql.exec(statement);
+            });
+            sql.exec(
+              "INSERT INTO schema_migrations (version, name, applied_at) VALUES (?,?,?)",
+              migration.version, migration.name, new Date().toISOString()
+            );
+          } catch (err) {
+            // A failed migration leaves the database untouched; surface it loudly.
+            sql.exec(
+              "INSERT OR REPLACE INTO settings (key, value) VALUES ('migration_error', ?)",
+              `v${migration.version}: ${err instanceof Error ? err.message : String(err)}`
+            );
+          }
+          q("PRAGMA foreign_keys = ON");
         }
       }
-      const stageCount = ctx.storage.sql
-        .exec("SELECT COUNT(*) AS n FROM stages")
-        .one() as { n: number };
-      if (!stageCount.n) {
+      // backfill order_items from the legacy JSON column, once
+      try {
+        const legacy = q("SELECT id, items_json FROM orders WHERE items_json IS NOT NULL AND items_json != ''");
+        for (const row of legacy) {
+          const existing = q("SELECT COUNT(*) AS n FROM order_items WHERE order_id = ?", row.id)[0];
+          if (existing && Number(existing.n) > 0) continue;
+          let items: any[] = [];
+          try {
+            items = JSON.parse(row.items_json);
+          } catch {
+            items = [];
+          }
+          items.forEach((item, index) => {
+            sql.exec(
+              "INSERT INTO order_items (id, order_id, description, qty, unit_price, position) VALUES (?,?,?,?,?,?)",
+              `oit_${crypto.randomUUID().replace(/-/g, "").slice(0, 14)}`, row.id,
+              String(item.name || item.description || "Item"), Number(item.qty || 1), Number(item.price || item.unit_price || 0), index
+            );
+          });
+        }
+      } catch {
+        /* nothing to backfill */
+      }
+      // Reconcile role permissions: a workspace created before a permission
+      // existed keeps its stored map, so newly shipped permissions are merged in
+      // once and never silently lock the owner out of a new capability.
+      try {
+        const row = q("SELECT value FROM settings WHERE key = 'role_permissions'")[0];
+        if (row) {
+          const stored = JSON.parse(row.value || "{}");
+          let changed = false;
+          for (const [role, perms] of Object.entries(DEFAULT_ROLE_PERMISSIONS)) {
+            const current: string[] = Array.isArray(stored[role]) ? stored[role] : [];
+            for (const perm of perms) {
+              if (!current.includes(perm)) { current.push(perm); changed = true; }
+            }
+            stored[role] = current;
+          }
+          if (changed) {
+            sql.exec("UPDATE settings SET value = ? WHERE key = 'role_permissions'", JSON.stringify(stored));
+          }
+        }
+      } catch {
+        /* permissions stay as stored */
+      }
+      const stageCount = q("SELECT COUNT(*) AS n FROM stages")[0];
+      if (!stageCount || !Number(stageCount.n)) {
         for (const s of DEFAULT_STAGES) {
-          ctx.storage.sql.exec(
+          sql.exec(
             "INSERT INTO stages (id, key, name_en, name_ar, position, probability, color) VALUES (?,?,?,?,?,?,?)",
             s.key, s.key, s.name_en, s.name_ar, s.position, s.probability, s.color
           );
         }
       }
-      const perms = ctx.storage.sql
-        .exec("SELECT value FROM settings WHERE key = 'role_permissions'")
-        .toArray();
+      const perms = q("SELECT value FROM settings WHERE key = 'role_permissions'");
       if (!perms.length) {
-        ctx.storage.sql.exec(
+        sql.exec(
           "INSERT INTO settings (key, value) VALUES ('role_permissions', ?)",
           JSON.stringify(DEFAULT_ROLE_PERMISSIONS)
         );

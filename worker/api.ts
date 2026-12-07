@@ -1,6 +1,7 @@
 // NEXORA CRM — HTTP API (core: auth, workspace, contacts, companies, leads, deals, overview)
 import type { Env, Stmt } from "./db";
 import { buildSeed, clearSeed } from "./seed";
+import { CSRF_COOKIE, clearRateLimit, clientIp, csrfCookie, passwordProblem, randomToken, rateLimit, readCookie as readCsrfCookie } from "./security";
 
 export type Ctx = {
   req: Request;
@@ -154,6 +155,22 @@ const WS_DEFAULTS: Record<string, string> = {
   ]),
 };
 
+// Settings that may leave the server: everything else that looks like a
+// credential is replaced with a marker so a client never receives a secret.
+const PUBLIC_SETTING_KEYS = new Set(["storefront_public_key", "role_permissions"]);
+const SECRET_LOOKING = /(key|token|secret|password)/i;
+export function redactSettings(settings: Record<string, string>): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const [key, value] of Object.entries(settings)) {
+    if (!PUBLIC_SETTING_KEYS.has(key) && SECRET_LOOKING.test(key)) {
+      out[key] = value ? "••••••••" : "";
+    } else {
+      out[key] = value;
+    }
+  }
+  return out;
+}
+
 export async function getSettings(env: Env): Promise<Record<string, string>> {
   const rows = await all<{ key: string; value: string }>(env, "SELECT key, value FROM settings");
   const map: Record<string, string> = { ...WS_DEFAULTS };
@@ -170,11 +187,16 @@ export const routes: Route[] = [
       const users = await one<{ n: number }>(env, "SELECT COUNT(*) AS n FROM users");
       const me = await currentUser(env, req);
       const settings = await getSettings(env);
-      return json({
-        needsSetup: !users || users.n === 0,
-        signedIn: !!me,
-        workspaceName: settings.workspace_name,
-      });
+      const csrf = readCsrfCookie(req, CSRF_COOKIE) || randomToken(24);
+      return json(
+        {
+          needsSetup: !users || users.n === 0,
+          signedIn: !!me,
+          workspaceName: settings.workspace_name,
+        },
+        200,
+        { "set-cookie": csrfCookie(csrf) }
+      );
     },
   },
   {
@@ -186,7 +208,9 @@ export const routes: Route[] = [
       const name = String(body?.name || "").trim();
       const email = String(body?.email || "").trim().toLowerCase();
       const password = String(body?.password || "");
-      if (!name || !email.includes("@") || password.length < 8) return fail("invalid_input");
+      if (!name || !email.includes("@")) return fail("invalid_input");
+      const weak = passwordProblem(password);
+      if (weak) return fail(weak);
       const id = uid("usr");
       const hash = await hashPassword(password);
       const statements: Stmt[] = [
@@ -207,17 +231,37 @@ export const routes: Route[] = [
   {
     method: "POST",
     path: "/api/auth/login",
-    handler: async ({ env, body }) => {
+    handler: async ({ env, body, req }) => {
       const email = String(body?.email || "").trim().toLowerCase();
       const password = String(body?.password || "");
+      const ip = clientIp(req);
+      const limit = await rateLimit(env, `login:${ip}:${email}`, 5, 600, 900);
+      if (!limit.allowed) {
+        return json({ error: "too_many_attempts", retry_after: limit.retry_after }, 429, {
+          "retry-after": String(limit.retry_after || 60),
+        });
+      }
       const user = await one(env, "SELECT * FROM users WHERE lower(email) = ?", [email]);
       if (!user || user.status !== "active") return fail("invalid_credentials", 401);
       if (!(await verifyPassword(password, user.password_hash))) return fail("invalid_credentials", 401);
-      const token = hex(crypto.getRandomValues(new Uint8Array(32)).buffer as ArrayBuffer);
-      await exec(env, "INSERT INTO sessions (token,user_id,created_at,expires_at) VALUES (?,?,?,?)", [
-        token, user.id, nowIso(), new Date(Date.now() + 30 * 864e5).toISOString(),
-      ]);
-      return json({ ok: true }, 200, { "set-cookie": sessionCookie(token) });
+      await clearRateLimit(env, `login:${ip}:${email}`);
+      // Session rotation: the token presented by this browser is retired and a
+      // fresh one issued, so a stolen cookie cannot survive a re-login.
+      const presented = readCsrfCookie(req, "nexora_session");
+      const token = randomToken(32);
+      const expires = new Date(Date.now() + 30 * 864e5).toISOString();
+      const statements: Stmt[] = [];
+      if (presented) statements.push({ sql: "DELETE FROM sessions WHERE token = ?", params: [presented] });
+      statements.push({
+        sql: "INSERT INTO sessions (token,user_id,created_at,expires_at,last_seen_at,user_agent) VALUES (?,?,?,?,?,?)",
+        params: [token, user.id, nowIso(), expires, nowIso(), (req.headers.get("user-agent") || "").slice(0, 200)],
+      });
+      statements.push({ sql: "UPDATE users SET last_login_at = ? WHERE id = ?", params: [nowIso(), user.id] });
+      await run(env, statements);
+      const csrf = readCsrfCookie(req, CSRF_COOKIE) || randomToken(24);
+      return json({ ok: true }, 200, {
+        "set-cookie": `${sessionCookie(token).split(", ").join(", ")}, ${csrfCookie(csrf)}`,
+      });
     },
   },
   {
@@ -248,7 +292,7 @@ export const routes: Route[] = [
           title: user.title, title_ar: user.title_ar, team_id: user.team_id, manager_id: user.manager_id,
           quota_monthly: user.quota_monthly, hue: user.hue, phone: user.phone, permissions: perms,
         },
-        users, teams, stages, settings,
+        users, teams, stages, settings: redactSettings(settings),
         demo: { seeded: (demoRow?.n ?? 0) > 0 },
         rolePermissions: JSON.parse(settings.role_permissions || "{}"),
       });
@@ -306,14 +350,14 @@ export const routes: Route[] = [
                   FROM stages s LEFT JOIN deals d ON d.stage_id = s.key
                   GROUP BY s.key ORDER BY s.position`),
         all(env, `SELECT substr(created_at,1,7) AS month, COUNT(*) AS contacts FROM contacts
-                  GROUP BY month ORDER BY month DESC LIMIT 6`),
+                  WHERE deleted_at IS NULL GROUP BY month ORDER BY month DESC LIMIT 6`),
         all(env, `SELECT a.*, u.name AS actor_name, u.hue AS actor_hue FROM activity a
                   LEFT JOIN users u ON u.id = a.actor_id ORDER BY a.created_at DESC LIMIT 12`),
         all(env, `SELECT t.*, c.name AS contact_name, u.name AS assignee_name FROM tasks t
                   LEFT JOIN contacts c ON c.id = t.contact_id LEFT JOIN users u ON u.id = t.assignee_id
-                  WHERE t.status = 'open' ORDER BY t.due_date LIMIT 6`),
+                  WHERE t.status = 'open' AND t.deleted_at IS NULL ORDER BY t.due_date LIMIT 6`),
         all(env, `SELECT e.*, c.name AS contact_name FROM events e LEFT JOIN contacts c ON c.id = e.contact_id
-                  WHERE e.start_at >= ? ORDER BY e.start_at LIMIT 5`, [new Date(Date.now() - 3600_000).toISOString()]),
+                  WHERE e.start_at >= ? AND e.deleted_at IS NULL ORDER BY e.start_at LIMIT 5`, [new Date(Date.now() - 3600_000).toISOString()]),
         one<any>(env, `SELECT (SELECT COUNT(*) FROM conversations WHERE unread > 0) AS unread,
                        (SELECT COUNT(*) FROM conversations WHERE status != 'closed') AS open_conversations`),
       ]);
@@ -347,6 +391,7 @@ export const routes: Route[] = [
         const like = `%${q}%`;
         params.push(like, like, like, like, like);
       }
+      where.push("c.deleted_at IS NULL");
       if (rel) { where.push("c.relationship = ?"); params.push(rel); }
       if (owner) { where.push("c.owner_id = ?"); params.push(owner); }
       const clause = where.join(" AND ");
@@ -355,10 +400,10 @@ export const routes: Route[] = [
                   FROM contacts c LEFT JOIN companies m ON m.id = c.company_id LEFT JOIN users u ON u.id = c.owner_id
                   WHERE ${clause} ORDER BY c.created_at DESC LIMIT ? OFFSET ?`, [...params, pageSize, (page - 1) * pageSize]),
         one<{ n: number }>(env, `SELECT COUNT(*) AS n FROM contacts c LEFT JOIN companies m ON m.id = c.company_id WHERE ${clause}`, params),
-        one<any>(env, `SELECT (SELECT COUNT(*) FROM contacts) AS all_count,
-                        (SELECT COUNT(*) FROM contacts WHERE relationship = 'customer') AS customers,
-                        (SELECT COUNT(*) FROM contacts WHERE relationship = 'prospect') AS prospects,
-                        (SELECT COUNT(*) FROM companies) AS companies`),
+        one<any>(env, `SELECT (SELECT COUNT(*) FROM contacts WHERE deleted_at IS NULL) AS all_count,
+                        (SELECT COUNT(*) FROM contacts WHERE relationship = 'customer' AND deleted_at IS NULL) AS customers,
+                        (SELECT COUNT(*) FROM contacts WHERE relationship = 'prospect' AND deleted_at IS NULL) AS prospects,
+                        (SELECT COUNT(*) FROM companies WHERE deleted_at IS NULL) AS companies`),
       ]);
       return json({ rows, total: total?.n ?? 0, page, pageSize, facets });
     },
@@ -426,8 +471,8 @@ export const routes: Route[] = [
       await run(env, [
         { sql: "UPDATE deals SET contact_id = NULL WHERE contact_id = ?", params: [params.id] },
         { sql: "UPDATE tasks SET contact_id = NULL WHERE contact_id = ?", params: [params.id] },
-        { sql: "DELETE FROM conversations WHERE contact_id = ?", params: [params.id] },
-        { sql: "DELETE FROM contacts WHERE id = ?", params: [params.id] },
+        { sql: "UPDATE conversations SET deleted_at = ? WHERE contact_id = ?", params: [nowIso(), params.id] },
+        { sql: "UPDATE contacts SET deleted_at = ?, deleted_by = ? WHERE id = ?", params: [nowIso(), user.id, params.id] },
       ]);
       await logActivity(env, user.id, "contact", `deleted contact ${row?.name ?? ""}`, "contact", params.id);
       return json({ ok: true });
@@ -468,8 +513,8 @@ export const routes: Route[] = [
       requireUser({ env, user } as Ctx);
       const q = (query.get("q") || "").trim();
       const params: unknown[] = [];
-      let clause = "1=1";
-      if (q) { clause = "(c.name LIKE ? OR c.industry LIKE ? OR c.city LIKE ?)"; params.push(`%${q}%`, `%${q}%`, `%${q}%`); }
+      let clause = "c.deleted_at IS NULL";
+      if (q) { clause = "(c.name LIKE ? OR c.industry LIKE ? OR c.city LIKE ?) AND c.deleted_at IS NULL"; params.push(`%${q}%`, `%${q}%`, `%${q}%`); }
       const rows = await all(env, `SELECT c.*, u.name AS owner_name, u.hue AS owner_hue,
           (SELECT COUNT(*) FROM contacts x WHERE x.company_id = c.id) AS contact_count,
           (SELECT COALESCE(SUM(d.value),0) FROM deals d WHERE d.company_id = c.id AND d.stage_id NOT IN ('won','lost')) AS pipeline_value
@@ -519,7 +564,7 @@ export const routes: Route[] = [
       await run(env, [
         { sql: "UPDATE contacts SET company_id = NULL WHERE company_id = ?", params: [params.id] },
         { sql: "UPDATE deals SET company_id = NULL WHERE company_id = ?", params: [params.id] },
-        { sql: "DELETE FROM companies WHERE id = ?", params: [params.id] },
+        { sql: "UPDATE companies SET deleted_at = ?, deleted_by = ? WHERE id = ?", params: [nowIso(), user.id, params.id] },
       ]);
       return json({ ok: true });
     },
@@ -532,8 +577,8 @@ export const routes: Route[] = [
       requireUser({ env, user } as Ctx);
       const status = query.get("status") || "";
       const params: unknown[] = [];
-      let clause = "1=1";
-      if (status) { clause = "l.status = ?"; params.push(status); }
+      let clause = "l.deleted_at IS NULL";
+      if (status) { clause = "l.status = ? AND l.deleted_at IS NULL"; params.push(status); }
       const [rows, counts] = await Promise.all([
         all(env, `SELECT l.*, u.name AS owner_name, u.hue AS owner_hue FROM leads l
                   LEFT JOIN users u ON u.id = l.owner_id WHERE ${clause} ORDER BY l.created_at DESC`, params),
@@ -586,7 +631,7 @@ export const routes: Route[] = [
     handler: async ({ env, user, params }) => {
       requireUser({ env, user } as Ctx);
       if (!(await can(env, user, "delete_records"))) return fail("forbidden", 403);
-      await exec(env, "DELETE FROM leads WHERE id = ?", [params.id]);
+      await exec(env, "UPDATE leads SET deleted_at = ?, deleted_by = ? WHERE id = ?", [nowIso(), user.id, params.id]);
       return json({ ok: true });
     },
   },
@@ -600,25 +645,26 @@ export const routes: Route[] = [
       if (!lead) return fail("not_found", 404);
       const companyName = String(body?.company_name || lead.company_name || "").trim();
       let companyId: string | null = null;
+      const statements: Stmt[] = [];
       if (companyName) {
         const existing = await one<any>(env, "SELECT id FROM companies WHERE lower(name) = lower(?)", [companyName]);
         companyId = existing?.id ?? uid("cmp");
         if (!existing) {
-          await exec(env, "INSERT INTO companies (id,name,owner_id,country,created_at,is_demo) VALUES (?,?,?,?,?,0)", [
-            companyId, companyName, lead.owner_id || user.id, "Egypt", nowIso(),
-          ]);
+          statements.push({
+            sql: "INSERT INTO companies (id,name,owner_id,country,created_at,is_demo) VALUES (?,?,?,?,?,0)",
+            params: [companyId, companyName, lead.owner_id || user.id, "Egypt", nowIso()],
+          });
         }
       }
       const contactId = uid("con");
-      const statements: Stmt[] = [
+      statements.push(
         {
           sql: `INSERT INTO contacts (id,name,title,company_id,email,phone,relationship,owner_id,source,tags,notes,last_activity_at,created_at,updated_at,is_demo)
                 VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,0)`,
           params: [contactId, lead.name, "", companyId, lead.email, lead.phone, "prospect", lead.owner_id || user.id,
             lead.source || "Lead", "", lead.notes || "", nowIso(), nowIso(), nowIso()],
-        },
-        { sql: "UPDATE leads SET status = 'converted' WHERE id = ?", params: [params.id] },
-      ];
+        });
+      statements.push({ sql: "UPDATE leads SET status = 'converted' WHERE id = ?", params: [params.id] });
       if (body?.create_deal) {
         statements.push({
           sql: `INSERT INTO deals (id,title,company_id,contact_id,stage_id,value,currency,owner_id,expected_close,position,notes,created_at,updated_at,is_demo)
@@ -641,8 +687,8 @@ export const routes: Route[] = [
       requireUser({ env, user } as Ctx);
       const owner = query.get("owner") || "";
       const params: unknown[] = [];
-      let clause = "1=1";
-      if (owner) { clause = "d.owner_id = ?"; params.push(owner); }
+      let clause = "d.deleted_at IS NULL";
+      if (owner) { clause = "d.owner_id = ? AND d.deleted_at IS NULL"; params.push(owner); }
       const rows = await all(env, `SELECT d.*, m.name AS company_name, m.name_ar AS company_name_ar, c.name AS contact_name,
           u.name AS owner_name, u.hue AS owner_hue
         FROM deals d LEFT JOIN companies m ON m.id = d.company_id LEFT JOIN contacts c ON c.id = d.contact_id
@@ -699,7 +745,7 @@ export const routes: Route[] = [
     handler: async ({ env, user, params }) => {
       requireUser({ env, user } as Ctx);
       if (!(await can(env, user, "delete_records"))) return fail("forbidden", 403);
-      await exec(env, "DELETE FROM deals WHERE id = ?", [params.id]);
+      await exec(env, "UPDATE deals SET deleted_at = ?, deleted_by = ? WHERE id = ?", [nowIso(), user.id, params.id]);
       return json({ ok: true });
     },
   },

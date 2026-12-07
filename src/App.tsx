@@ -16,6 +16,7 @@ import Orders from "./pages/Orders";
 import Staff from "./pages/Staff";
 import Profile from "./pages/Profile";
 import Settings from "./pages/Settings";
+import Trash from "./pages/Trash";
 import Storefront from "./pages/Storefront";
 import InvoicePublic from "./pages/InvoicePublic";
 import InviteAccept from "./pages/InviteAccept";
@@ -60,6 +61,7 @@ const NAV: { key: string; path: string; icon: string }[] = [
   { key: "invoices", path: "/invoices", icon: "invoices" },
   { key: "orders", path: "/orders", icon: "orders" },
   { key: "staff", path: "/staff", icon: "staff" },
+  { key: "trash", path: "/trash", icon: "trash" },
 ];
 
 function usePath() {
@@ -441,6 +443,8 @@ function Routes({ path, navigate, boot, can }: { path: string; navigate: (p: str
       return <Profile />;
     case "settings":
       return <Settings />;
+    case "trash":
+      return <Trash />;
     default:
       return <Overview navigate={navigate} />;
   }

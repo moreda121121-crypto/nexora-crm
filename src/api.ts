@@ -10,11 +10,20 @@ export class ApiError extends Error {
   }
 }
 
+function csrfToken(): string {
+  const match = document.cookie.match(/(?:^|; )nx_csrf=([^;]+)/);
+  return match ? decodeURIComponent(match[1]) : "";
+}
+
 async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
+  const method = (init.method || "GET").toUpperCase();
+  const headers: Record<string, string> = {};
+  if (init.body) headers["content-type"] = "application/json";
+  if (method !== "GET" && method !== "HEAD") headers["x-nexora-csrf"] = csrfToken();
   const res = await fetch(path, {
     credentials: "same-origin",
-    headers: init.body ? { "content-type": "application/json" } : undefined,
     ...init,
+    headers,
   });
   const text = await res.text();
   let data: any = null;

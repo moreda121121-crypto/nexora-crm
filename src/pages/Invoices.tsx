@@ -105,6 +105,16 @@ export default function Invoices({ id }: { id?: string }) {
     }
   };
 
+  const revokeLink = async (invoiceId: string) => {
+    try {
+      await api.post(`/api/invoices/${invoiceId}/revoke`, {});
+      toast.push(t("invoices.revoked"));
+      await load();
+    } catch (e: any) {
+      toast.push(e.status === 403 ? t("error.forbidden") : t("error.generic"), "error");
+    }
+  };
+
   const sendInvoice = async (invoiceId: string) => {
     setSendBusy(true);
     try {
@@ -160,6 +170,11 @@ export default function Invoices({ id }: { id?: string }) {
             <Button icon="link" loading={shareBusy} onClick={() => shareLink(invoice.id)}>
               {t("invoices.shareLink")}
             </Button>
+            {invoice.public_token ? (
+              <Button icon="close" variant="ghost" onClick={() => revokeLink(invoice.id)}>
+                {t("invoices.revokeLink")}
+              </Button>
+            ) : null}
             <Button icon="mail" loading={sendBusy} onClick={() => sendInvoice(invoice.id)}>
               {t("invoices.sendEmail")}
             </Button>
