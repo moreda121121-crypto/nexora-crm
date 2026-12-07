@@ -1,0 +1,100 @@
+import type { Locale } from "./i18n";
+
+export class ApiError extends Error {
+  status: number;
+  code: string;
+  constructor(message: string, status: number) {
+    super(message);
+    this.status = status;
+    this.code = message;
+  }
+}
+
+async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
+  const res = await fetch(path, {
+    credentials: "same-origin",
+    headers: init.body ? { "content-type": "application/json" } : undefined,
+    ...init,
+  });
+  const text = await res.text();
+  let data: any = null;
+  try {
+    data = text ? JSON.parse(text) : null;
+  } catch {
+    data = null;
+  }
+  if (!res.ok) throw new ApiError(data?.error || `http_${res.status}`, res.status);
+  return data as T;
+}
+
+export const api = {
+  get: <T,>(path: string) => request<T>(path),
+  post: <T,>(path: string, body?: unknown) =>
+    request<T>(path, { method: "POST", body: body === undefined ? undefined : JSON.stringify(body) }),
+  patch: <T,>(path: string, body?: unknown) =>
+    request<T>(path, { method: "PATCH", body: JSON.stringify(body ?? {}) }),
+  del: <T,>(path: string) => request<T>(path, { method: "DELETE" }),
+};
+
+export const money = (value: number | string | null | undefined, currency = "EGP", locale: Locale = "en") => {
+  const n = Number(value ?? 0);
+  const tag = locale === "ar" ? "ar-EG" : "en-EG";
+  try {
+    return new Intl.NumberFormat(tag, {
+      style: "currency",
+      currency,
+      maximumFractionDigits: 0,
+    }).format(n);
+  } catch {
+    return `${currency} ${Math.round(n).toLocaleString()}`;
+  }
+};
+
+export const num = (value: number | string | null | undefined, locale: Locale = "en") =>
+  Number(value ?? 0).toLocaleString(locale === "ar" ? "ar-EG" : "en-US");
+
+export const pct = (value: number) => `${Math.round(value)}%`;
+
+export const fmtDate = (iso: string | null | undefined, locale: Locale = "en", opts?: Intl.DateTimeFormatOptions) => {
+  if (!iso) return "—";
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return "—";
+  return new Intl.DateTimeFormat(locale === "ar" ? "ar-EG" : "en-GB", opts ?? { day: "numeric", month: "short", year: "numeric" }).format(d);
+};
+
+export const fmtTime = (iso: string, locale: Locale = "en") =>
+  new Intl.DateTimeFormat(locale === "ar" ? "ar-EG" : "en-GB", { hour: "2-digit", minute: "2-digit" }).format(new Date(iso));
+
+export const relTime = (iso: string | null | undefined, locale: Locale = "en") => {
+  if (!iso) return "—";
+  const then = new Date(iso).getTime();
+  const diff = Date.now() - then;
+  const mins = Math.round(diff / 60000);
+  const rtf = new Intl.RelativeTimeFormat(locale === "ar" ? "ar-EG" : "en", { numeric: "auto" });
+  if (Math.abs(mins) < 60) return rtf.format(-mins, "minute");
+  const hours = Math.round(mins / 60);
+  if (Math.abs(hours) < 24) return rtf.format(-hours, "hour");
+  const days = Math.round(hours / 24);
+  if (Math.abs(days) < 30) return rtf.format(-days, "day");
+  return fmtDate(iso, locale);
+};
+
+export const initials = (name: string) =>
+  name
+    .split(/\s+/)
+    .filter(Boolean)
+    .slice(0, 2)
+    .map((p) => p[0]?.toUpperCase() ?? "")
+    .join("");
+
+export const isoDay = (d: Date) => {
+  const x = new Date(d);
+  x.setMinutes(x.getMinutes() - x.getTimezoneOffset());
+  return x.toISOString().slice(0, 10);
+};
+
+export const dateInputValue = (d: Date) => {
+  const x = new Date(d);
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return `${x.getFullYear()}-${pad(x.getMonth() + 1)}-${pad(x.getDate())}T${pad(x.getHours())}:${pad(x.getMinutes())}`;
+};

@@ -1,0 +1,424 @@
+import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from "react";
+import { api } from "./api";
+import { isRtl, translate, type Locale } from "./i18n";
+import { Avatar, Button, Icon, Logo, Spinner, ToastHost, useClickOutside } from "./ui";
+import Login from "./pages/Login";
+import Overview from "./pages/Overview";
+import Contacts from "./pages/Contacts";
+import Leads from "./pages/Leads";
+import Pipeline from "./pages/Pipeline";
+import Conversations from "./pages/Conversations";
+import Tasks from "./pages/Tasks";
+import CalendarPage from "./pages/Calendar";
+import Invoices from "./pages/Invoices";
+import InvoicePrint from "./pages/InvoicePrint";
+import Orders from "./pages/Orders";
+import Staff from "./pages/Staff";
+import Profile from "./pages/Profile";
+import Settings from "./pages/Settings";
+import Storefront from "./pages/Storefront";
+
+export type Boot = {
+  me: any;
+  users: any[];
+  teams: any[];
+  stages: any[];
+  settings: Record<string, string>;
+  demo: { seeded: boolean };
+  rolePermissions: Record<string, string[]>;
+};
+
+type AppCtx = {
+  boot: Boot;
+  refresh: () => Promise<void>;
+  locale: Locale;
+  setLocale: (l: Locale) => void;
+  t: (key: string) => string;
+  navigate: (to: string) => void;
+  path: string;
+  can: (perm: string) => boolean;
+  currency: string;
+};
+
+export const Ctx = createContext<AppCtx | null>(null);
+export const useApp = () => {
+  const ctx = useContext(Ctx);
+  if (!ctx) throw new Error("no app context");
+  return ctx;
+};
+
+const NAV: { key: string; path: string; icon: string }[] = [
+  { key: "overview", path: "/overview", icon: "overview" },
+  { key: "leads", path: "/leads", icon: "leads" },
+  { key: "contacts", path: "/contacts", icon: "contacts" },
+  { key: "pipeline", path: "/pipeline", icon: "pipeline" },
+  { key: "conversations", path: "/conversations", icon: "conversations" },
+  { key: "tasks", path: "/tasks", icon: "tasks" },
+  { key: "calendar", path: "/calendar", icon: "calendar" },
+  { key: "invoices", path: "/invoices", icon: "invoices" },
+  { key: "orders", path: "/orders", icon: "orders" },
+  { key: "staff", path: "/staff", icon: "staff" },
+];
+
+function usePath() {
+  const [path, setPath] = useState(() => window.location.pathname + window.location.search);
+  useEffect(() => {
+    const onPop = () => setPath(window.location.pathname + window.location.search);
+    window.addEventListener("popstate", onPop);
+    return () => window.removeEventListener("popstate", onPop);
+  }, []);
+  const navigate = useCallback((to: string) => {
+    window.history.pushState({}, "", to);
+    setPath(to);
+    window.scrollTo({ top: 0 });
+  }, []);
+  return { path, navigate };
+}
+
+function BrandBlock({ settings, t }: { settings: Record<string, string>; t: (k: string) => string }) {
+  return (
+    <div className="brand">
+      <Logo size={34} />
+      <div className="brand-text">
+        <span className="brand-word">NEXORA</span>
+        <span className="brand-sub">{t("brand.tagline")}</span>
+      </div>
+    </div>
+  );
+}
+
+export default function App() {
+  const [state, setState] = useState<"loading" | "setup" | "login" | "ready">("loading");
+  const [boot, setBoot] = useState<Boot | null>(null);
+  const [locale, setLocaleState] = useState<Locale>(() => (localStorage.getItem("nx_locale") as Locale) || "en");
+  const { path, navigate } = usePath();
+
+  const loadBoot = useCallback(async () => {
+    const b = await api.get<Boot>("/api/bootstrap");
+    setBoot(b);
+    setState("ready");
+    if (!localStorage.getItem("nx_locale")) {
+      setLocaleState((b.settings.default_locale as Locale) || "en");
+    }
+    return b;
+  }, []);
+
+  useEffect(() => {
+    (async () => {
+      const s = await api.get<{ needsSetup: boolean; signedIn: boolean }>("/api/auth/state");
+      if (s.needsSetup) return setState("setup");
+      if (!s.signedIn) return setState("login");
+      await loadBoot();
+    })().catch(() => setState("login"));
+  }, [loadBoot]);
+
+  const setLocale = useCallback((l: Locale) => {
+    setLocaleState(l);
+    localStorage.setItem("nx_locale", l);
+  }, []);
+
+  useEffect(() => {
+    document.documentElement.lang = locale;
+    document.documentElement.dir = isRtl(locale) ? "rtl" : "ltr";
+  }, [locale]);
+
+  const t = useCallback((key: string) => translate(locale, key), [locale]);
+
+  // invoice print route renders on its own, with no app chrome
+  if (path.startsWith("/print/invoice/")) {
+    const printId = path.split("/print/invoice/")[1]?.split("?")[0] ?? "";
+    return <InvoicePrint id={printId} />;
+  }
+
+  // public storefront route (no auth)
+  if (path.startsWith("/store")) {
+    return (
+      <ToastHost>
+        <Storefront locale={locale} setLocale={setLocale} />
+      </ToastHost>
+    );
+  }
+
+  if (state === "loading") {
+    return (
+      <div className="boot-screen">
+        <Logo size={44} />
+        <Spinner />
+      </div>
+    );
+  }
+
+  if (state === "setup" || state === "login") {
+    return (
+      <ToastHost>
+        <Login
+          mode={state}
+          onDone={async () => {
+            const b = await loadBoot();
+            if (!localStorage.getItem("nx_locale")) setLocale((b.settings.default_locale as Locale) || "en");
+            navigate("/overview");
+          }}
+        />
+      </ToastHost>
+    );
+  }
+
+  if (!boot) return null;
+
+  const perms = boot.me.permissions as string[];
+  const can = (perm: string) => perms.includes(perm);
+  const currency = boot.settings.currency || "EGP";
+
+  const ctx: AppCtx = { boot, refresh: async () => { await loadBoot(); }, locale, setLocale, t, navigate, path, can, currency };
+
+  return (
+    <Ctx.Provider value={ctx}>
+      <ToastHost>
+        <Shell boot={boot} locale={locale} setLocale={setLocale} path={path} navigate={navigate} t={t} can={can} />
+      </ToastHost>
+    </Ctx.Provider>
+  );
+}
+
+function Shell({
+  boot, locale, setLocale, path, navigate, t, can,
+}: {
+  boot: Boot; locale: Locale; setLocale: (l: Locale) => void; path: string;
+  navigate: (p: string) => void; t: (k: string) => string; can: (p: string) => boolean;
+}) {
+  const [menuOpen, setMenuOpen] = useState(false);
+  const [searchOpen, setSearchOpen] = useState(false);
+  const menuRef = useClickOutside<HTMLDivElement>(() => setMenuOpen(false));
+  const [counts, setCounts] = useState<{ unread: number; tasks: number }>({ unread: 0, tasks: 0 });
+
+  useEffect(() => {
+    api.get<any>("/api/overview").then((o) => setCounts({ unread: o.totals.unread, tasks: o.totals.tasks_open })).catch(() => {});
+  }, [path]);
+
+  const cleanPath = path.split("?")[0];
+  const segments = cleanPath.split("/").filter(Boolean);
+  const root = segments[0] || "overview";
+  const pageLabel = t(`nav.${root === "profile" ? "profile" : root}`) || root;
+
+  const timezone = boot.settings.timezone || "Africa/Cairo";
+  const timezoneLabel = timezone === "Africa/Cairo" ? (locale === "ar" ? "القاهرة، مصر · GMT+2" : "Cairo, Egypt · GMT+2") : timezone;
+
+  const me = boot.me;
+
+  return (
+    <div className="app">
+      <aside className="sidebar">
+        <BrandBlock settings={boot.settings} t={t} />
+        <button className="sidebar-search" onClick={() => setSearchOpen(true)}>
+          <Icon name="search" size={16} />
+          <span>{t("nav.search")}</span>
+          <kbd>⌘K</kbd>
+        </button>
+
+        <div className="nav-label">{t("nav.workspace")}</div>
+        <nav className="nav">
+          {NAV.map((item) => {
+            const active = root === item.path.slice(1) || (item.key === "conversations" && root === "conversations");
+            const badge =
+              item.key === "conversations" ? counts.unread : item.key === "tasks" ? counts.tasks : 0;
+            return (
+              <button key={item.key} className={`nav-item ${active ? "active" : ""}`} onClick={() => navigate(item.path)}>
+                <Icon name={item.icon} size={17} />
+                <span>{t(`nav.${item.key}`)}</span>
+                {badge > 0 ? <em className="nav-badge">{badge}</em> : null}
+              </button>
+            );
+          })}
+        </nav>
+
+        <div className="sidebar-foot">
+          <button className="plan-card" onClick={() => navigate("/settings")}>
+            <strong>{locale === "ar" ? "مبني للمرحلة القادمة." : "Built for your next stage."}</strong>
+            <span>
+              {boot.settings.workspace_plan} {locale === "ar" ? "·" : "plan ·"} {boot.users.length}{" "}
+              {locale === "ar" ? "أعضاء" : "members"}
+            </span>
+            <em>
+              {locale === "ar" ? "إدارة مساحة العمل" : "Manage workspace"} <Icon name="arrowUpRight" size={12} />
+            </em>
+          </button>
+
+          <button className={`nav-item ${root === "settings" ? "active" : ""}`} onClick={() => navigate("/settings")}>
+            <Icon name="settings" size={17} />
+            <span>{t("nav.settings")}</span>
+          </button>
+
+          <div className="user-block" ref={menuRef}>
+            <button className="user-btn" onClick={() => setMenuOpen((v) => !v)}>
+              <Avatar name={me.name} hue={me.hue} size={32} />
+              <div className="user-meta">
+                <strong>{me.name}</strong>
+                <span>{t(`staff.${me.role}`)}</span>
+              </div>
+              <Icon name="chevronDown" size={14} />
+            </button>
+            {menuOpen ? (
+              <div className="user-menu">
+                <button onClick={() => { setMenuOpen(false); navigate("/profile"); }}>
+                  <Icon name="leads" size={15} /> {t("nav.profile")}
+                </button>
+                <button onClick={() => { setMenuOpen(false); navigate("/settings"); }}>
+                  <Icon name="settings" size={15} /> {t("nav.settings")}
+                </button>
+                <button
+                  onClick={async () => {
+                    await api.post("/api/auth/logout");
+                    window.location.href = "/";
+                  }}
+                >
+                  <Icon name="logout" size={15} /> {t("common.signOut")}
+                </button>
+              </div>
+            ) : null}
+          </div>
+        </div>
+      </aside>
+
+      <div className="main">
+        <header className="topbar">
+          <div className="crumbs">
+            <span>{boot.settings.workspace_name}</span>
+            <i>/</i>
+            <strong>{pageLabel}</strong>
+          </div>
+          <div className="topbar-right">
+            <span className="tz">
+              <Icon name="globe" size={14} /> {timezoneLabel}
+            </span>
+            <div className="lang-toggle">
+              <button className={locale === "en" ? "active" : ""} onClick={() => setLocale("en")}>EN</button>
+              <span>/</span>
+              <button className={locale === "ar" ? "active" : ""} onClick={() => setLocale("ar")}>العربية</button>
+            </div>
+            <button className="icon-btn bell" aria-label="Notifications">
+              <Icon name="bell" size={17} />
+              {counts.unread > 0 ? <i /> : null}
+            </button>
+          </div>
+        </header>
+
+        {boot.demo.seeded ? <DemoBanner t={t} navigate={navigate} /> : null}
+
+        <main className="page">
+          <Routes path={path} navigate={navigate} boot={boot} can={can} />
+        </main>
+      </div>
+
+      {searchOpen ? <CommandPalette onClose={() => setSearchOpen(false)} navigate={navigate} t={t} /> : null}
+    </div>
+  );
+}
+
+function DemoBanner({ t, navigate }: { t: (k: string) => string; navigate: (p: string) => void }) {
+  return (
+    <div className="demo-banner">
+      <span className="demo-chip">{t("common.demo")}</span>
+      <span>{t("common.demoBanner")}</span>
+      <button onClick={() => navigate("/settings")}>{t("common.removeDemo")}</button>
+    </div>
+  );
+}
+
+function Routes({ path, navigate, boot, can }: { path: string; navigate: (p: string) => void; boot: Boot; can: (p: string) => boolean }) {
+  const clean = path.split("?")[0];
+  if (clean.startsWith("/print/invoice/")) {
+    const id = clean.replace("/print/invoice/", "");
+    return <InvoicePrint id={id} />;
+  }
+  const parts = clean.split("/").filter(Boolean);
+  switch (parts[0]) {
+    case "leads":
+      return <Leads />;
+    case "contacts":
+      return <Contacts />;
+    case "pipeline":
+      return <Pipeline />;
+    case "conversations":
+      return <Conversations id={parts[1]} />;
+    case "tasks":
+      return <Tasks />;
+    case "calendar":
+      return <CalendarPage />;
+    case "invoices":
+      return <Invoices id={parts[1]} />;
+    case "orders":
+      return <Orders />;
+    case "staff":
+      return <Staff />;
+    case "profile":
+      return <Profile />;
+    case "settings":
+      return <Settings />;
+    default:
+      return <Overview navigate={navigate} />;
+  }
+}
+
+function CommandPalette({ onClose, navigate, t }: { onClose: () => void; navigate: (p: string) => void; t: (k: string) => string }) {
+  const [q, setQ] = useState("");
+  const [results, setResults] = useState<any[]>([]);
+  const inputRef = React.useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    inputRef.current?.focus();
+  }, []);
+  useEffect(() => {
+    if (q.trim().length < 2) {
+      setResults([]);
+      return;
+    }
+    const timer = setTimeout(async () => {
+      try {
+        const [contacts, deals] = await Promise.all([
+          api.get<any>(`/api/contacts?q=${encodeURIComponent(q)}&pageSize=5`),
+          api.get<any>("/api/deals"),
+        ]);
+        const dealHits = (deals.rows as any[])
+          .filter((d) => d.title.toLowerCase().includes(q.toLowerCase()) || (d.company_name || "").toLowerCase().includes(q.toLowerCase()))
+          .slice(0, 5)
+          .map((d) => ({ kind: "deal", id: d.id, label: d.title, sub: d.company_name, path: "/pipeline" }));
+        setResults([
+          ...(contacts.rows as any[]).map((c) => ({ kind: "contact", id: c.id, label: c.name, sub: c.company_name, path: "/contacts" })),
+          ...dealHits,
+        ]);
+      } catch {
+        setResults([]);
+      }
+    }, 180);
+    return () => clearTimeout(timer);
+  }, [q]);
+  return (
+    <div className="palette-overlay" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
+      <div className="palette">
+        <div className="palette-input">
+          <Icon name="search" size={18} />
+          <input ref={inputRef} value={q} onChange={(e) => setQ(e.target.value)} placeholder={t("nav.search")} />
+          <kbd>esc</kbd>
+        </div>
+        <div className="palette-results">
+          {results.length === 0 ? (
+            <div className="palette-hint">{q ? t("common.noResults") : t("nav.search")}</div>
+          ) : (
+            results.map((r) => (
+              <button
+                key={`${r.kind}-${r.id}`}
+                onClick={() => {
+                  navigate(r.path);
+                  onClose();
+                }}
+              >
+                <Icon name={r.kind === "deal" ? "pipeline" : "contacts"} size={15} />
+                <span>{r.label}</span>
+                <em>{r.sub}</em>
+              </button>
+            ))
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}

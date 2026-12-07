@@ -1,0 +1,391 @@
+import React, { useEffect, useState } from "react";
+import { api, fmtDate, isoDay, money } from "../api";
+import { useApp } from "../App";
+import { Button, EmptyState, Field, Icon, Input, Logo, Modal, Pill, Select, Spinner, Textarea, useToast } from "../ui";
+
+const STATUS_TONE: Record<string, string> = { draft: "soft", sent: "warn", paid: "ok", void: "danger" };
+
+export default function Invoices({ id }: { id?: string }) {
+  const { t, locale, currency, boot, can, navigate } = useApp();
+  const toast = useToast();
+  const [data, setData] = useState<any>(null);
+  const [detail, setDetail] = useState<any>(null);
+  const [loading, setLoading] = useState(true);
+  const [creating, setCreating] = useState(false);
+  const [contacts, setContacts] = useState<any[]>([]);
+  const [form, setForm] = useState<any>({
+    currency: currency,
+    tax_rate: 14,
+    discount: 0,
+    issue_date: isoDay(new Date()),
+    due_date: isoDay(new Date(Date.now() + 14 * 864e5)),
+    status: "draft",
+    items: [{ description: "", qty: 1, unit_price: 0 }],
+  });
+
+  const load = async () => {
+    setLoading(true);
+    try {
+      setData(await api.get<any>("/api/invoices"));
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    load();
+  }, []);
+
+  useEffect(() => {
+    if (id) api.get<any>(`/api/invoices/${id}`).then(setDetail).catch(() => setDetail(null));
+    else setDetail(null);
+  }, [id]);
+
+  useEffect(() => {
+    api.get<any>("/api/contacts?pageSize=50").then((r) => setContacts(r.rows)).catch(() => {});
+  }, []);
+
+  const create = async () => {
+    const items = (form.items as any[]).filter((i) => i.description.trim());
+    if (!items.length) return toast.push(t("invoices.lineItems"), "error");
+    try {
+      const res = await api.post<{ id: string; number: string }>("/api/invoices", { ...form, items });
+      setCreating(false);
+      setForm({ ...form, items: [{ description: "", qty: 1, unit_price: 0 }] });
+      await load();
+      navigate(`/invoices/${res.id}`);
+    } catch (e: any) {
+      toast.push(e.status === 403 ? t("error.forbidden") : t("error.generic"), "error");
+    }
+  };
+
+  const setStatus = async (invoiceId: string, status: string) => {
+    try {
+      await api.patch(`/api/invoices/${invoiceId}`, { status });
+      await load();
+      if (id) setDetail(await api.get<any>(`/api/invoices/${id}`));
+    } catch (e: any) {
+      toast.push(e.status === 403 ? t("error.forbidden") : t("error.generic"), "error");
+    }
+  };
+
+  const print = (invoiceId: string, format: "a4" | "thermal") => {
+    window.open(`/print/invoice/${invoiceId}?format=${format}&auto=1`, "_blank", "width=900,height=1000");
+  };
+
+  if (id) {
+    if (!detail) return <Spinner label={t("common.loading")} />;
+    const { invoice, items, totals } = detail;
+    return (
+      <>
+        <div className="page-head">
+          <div>
+            <button className="btn btn-ghost btn-sm" onClick={() => navigate("/invoices")} style={{ marginBottom: 8 }}>
+              <Icon name="chevronLeft" size={14} /> {t("invoices.title")}
+            </button>
+            <h1 className="page-title">{invoice.number}</h1>
+            <p className="page-sub">
+              {invoice.contact_name} · {fmtDate(invoice.issue_date, locale)}
+            </p>
+          </div>
+          <div className="page-actions">
+            <Pill tone={STATUS_TONE[invoice.status]}>{t(`invoices.${invoice.status}`)}</Pill>
+            {invoice.status === "draft" && can("manage_finance") ? (
+              <Button icon="send" onClick={() => setStatus(invoice.id, "sent")}>
+                {t("invoices.markSent")}
+              </Button>
+            ) : null}
+            {invoice.status === "sent" && can("manage_finance") ? (
+              <Button icon="check" onClick={() => setStatus(invoice.id, "paid")}>
+                {t("invoices.markPaid")}
+              </Button>
+            ) : null}
+            <Button icon="printer" onClick={() => print(invoice.id, "a4")}>
+              {t("invoices.printA4")}
+            </Button>
+            <Button icon="printer" variant="primary" onClick={() => print(invoice.id, "thermal")}>
+              {t("invoices.printThermal")}
+            </Button>
+          </div>
+        </div>
+
+        <div className="inv-sheet">
+          <div className="inv-head">
+            <div className="inv-brand">
+              <Logo size={38} />
+              <div>
+                <strong>NEXORA</strong>
+                <div className="small muted">NEXORA · شريكك التقني</div>
+              </div>
+            </div>
+            <div className="inv-meta">
+              <strong>{invoice.number}</strong>
+              {t("invoices.issueDate")}: {fmtDate(invoice.issue_date, locale)}
+              <br />
+              {t("invoices.dueDate")}: {fmtDate(invoice.due_date, locale)}
+            </div>
+          </div>
+
+          <div className="inv-parties">
+            <div>
+              <div className="inv-label">{t("invoices.from")}</div>
+              <div style={{ fontSize: 13, lineHeight: 1.7 }}>
+                <strong>NEXORA</strong>
+                <br />
+                {detail.settings.workspace_name}
+                <br />
+                Cairo, Egypt
+                <br />
+                {detail.settings.storefront_whatsapp}
+              </div>
+            </div>
+            <div>
+              <div className="inv-label">{t("invoices.billTo")}</div>
+              <div style={{ fontSize: 13, lineHeight: 1.7 }}>
+                <strong>{invoice.contact_name}</strong>
+                <br />
+                {invoice.company_name || ""}
+                <br />
+                {invoice.contact_email}
+                <br />
+                {invoice.contact_phone}
+              </div>
+            </div>
+          </div>
+
+          <table className="inv-table">
+            <thead>
+              <tr>
+                <th>{t("invoices.description")}</th>
+                <th className="num">{t("invoices.qty")}</th>
+                <th className="num">{t("invoices.price")}</th>
+                <th className="num">{t("common.amount")}</th>
+              </tr>
+            </thead>
+            <tbody>
+              {items.map((it: any) => (
+                <tr key={it.id}>
+                  <td>{locale === "ar" && it.description_ar ? it.description_ar : it.description}</td>
+                  <td className="num">{it.qty}</td>
+                  <td className="num">{money(it.unit_price, invoice.currency, locale)}</td>
+                  <td className="num">{money(it.qty * it.unit_price, invoice.currency, locale)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+
+          <div className="inv-totals">
+            <div className="row">
+              <span className="muted">{t("common.subtotal")}</span>
+              <span>{money(totals.subtotal, invoice.currency, locale)}</span>
+            </div>
+            {Number(invoice.discount) > 0 ? (
+              <div className="row">
+                <span className="muted">{t("common.discount")}</span>
+                <span>-{money(invoice.discount, invoice.currency, locale)}</span>
+              </div>
+            ) : null}
+            <div className="row">
+              <span className="muted">
+                {t("common.tax")} ({invoice.tax_rate}%)
+              </span>
+              <span>{money(totals.tax, invoice.currency, locale)}</span>
+            </div>
+            <div className="row grand">
+              <span>{t("common.total")}</span>
+              <span>{money(totals.total, invoice.currency, locale)}</span>
+            </div>
+          </div>
+
+          {invoice.notes ? (
+            <div style={{ marginTop: 26, borderTop: "1px solid var(--line)", paddingTop: 14 }}>
+              <div className="inv-label">{t("invoices.notes")}</div>
+              <p className="small muted">{invoice.notes}</p>
+            </div>
+          ) : null}
+        </div>
+      </>
+    );
+  }
+
+  const counts = data?.counts ?? {};
+  const subtotal = (form.items as any[]).reduce((s, i) => s + Number(i.qty || 0) * Number(i.unit_price || 0), 0);
+  const tax = ((subtotal - Number(form.discount || 0)) * Number(form.tax_rate || 0)) / 100;
+
+  return (
+    <>
+      <div className="page-head">
+        <div>
+          <h1 className="page-title">{t("invoices.title")}</h1>
+          <p className="page-sub">
+            {t("invoices.subtitle")} · {counts.paid ?? 0} {t("invoices.paid")} · {counts.sent ?? 0} {t("invoices.sent")}
+          </p>
+        </div>
+        <div className="page-actions">
+          {can("manage_finance") ? (
+            <Button icon="plus" variant="primary" onClick={() => setCreating(true)}>
+              {t("invoices.new")}
+            </Button>
+          ) : null}
+        </div>
+      </div>
+
+      <div className="table-card">
+        {loading ? (
+          <Spinner label={t("common.loading")} />
+        ) : (data?.rows ?? []).length === 0 ? (
+          <EmptyState icon="invoices" title={t("invoices.empty")} />
+        ) : (
+          <table className="table">
+            <thead>
+              <tr>
+                <th>{t("invoices.number")}</th>
+                <th>{t("invoices.customer")}</th>
+                <th>{t("invoices.issueDate")}</th>
+                <th>{t("invoices.dueDate")}</th>
+                <th>{t("invoices.status")}</th>
+                <th style={{ textAlign: "end" }}>{t("common.total")}</th>
+              </tr>
+            </thead>
+            <tbody>
+              {data.rows.map((inv: any) => (
+                <tr key={inv.id} onClick={() => navigate(`/invoices/${inv.id}`)}>
+                  <td className="cell-strong">{inv.number}</td>
+                  <td>
+                    <div className="cell-name">
+                      <strong>{inv.contact_name || "—"}</strong>
+                      <span>{inv.company_name || ""}</span>
+                    </div>
+                  </td>
+                  <td className="cell-muted">{fmtDate(inv.issue_date, locale, { day: "numeric", month: "short" })}</td>
+                  <td className="cell-muted">{fmtDate(inv.due_date, locale, { day: "numeric", month: "short" })}</td>
+                  <td>
+                    <Pill tone={STATUS_TONE[inv.status]}>{t(`invoices.${inv.status}`)}</Pill>
+                  </td>
+                  <td style={{ textAlign: "end", fontWeight: 600 }}>{money(inv.total, inv.currency, locale)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        )}
+      </div>
+
+      <Modal
+        open={creating}
+        onClose={() => setCreating(false)}
+        title={t("invoices.newTitle")}
+        width={720}
+        footer={
+          <>
+            <Button onClick={() => setCreating(false)}>{t("common.cancel")}</Button>
+            <Button variant="primary" onClick={create}>{t("common.create")}</Button>
+          </>
+        }
+      >
+        <div className="form-grid">
+          <Field label={t("invoices.customer")}>
+            <Select
+              value={form.contact_id || ""}
+              onChange={(e) => setForm({ ...form, contact_id: e.target.value })}
+              options={[{ value: "", label: t("common.none") }, ...contacts.map((c: any) => ({ value: c.id, label: `${c.name}${c.company_name ? ` · ${c.company_name}` : ""}` }))]}
+            />
+          </Field>
+          <Field label={t("invoices.status")}>
+            <Select
+              value={form.status}
+              onChange={(e) => setForm({ ...form, status: e.target.value })}
+              options={["draft", "sent", "paid"].map((s) => ({ value: s, label: t(`invoices.${s}`) }))}
+            />
+          </Field>
+          <Field label={t("invoices.issueDate")}>
+            <Input type="date" value={form.issue_date} onChange={(e) => setForm({ ...form, issue_date: e.target.value })} />
+          </Field>
+          <Field label={t("invoices.dueDate")}>
+            <Input type="date" value={form.due_date} onChange={(e) => setForm({ ...form, due_date: e.target.value })} />
+          </Field>
+        </div>
+
+        <div>
+          <div className="inv-label">{t("invoices.lineItems")}</div>
+          <div className="items-editor">
+            {(form.items as any[]).map((item, idx) => (
+              <div className="item-row" key={idx}>
+                <Input
+                  value={item.description}
+                  placeholder={t("invoices.description")}
+                  onChange={(e) => {
+                    const items = [...form.items];
+                    items[idx] = { ...item, description: e.target.value };
+                    setForm({ ...form, items });
+                  }}
+                />
+                <Input
+                  type="number"
+                  value={item.qty}
+                  onChange={(e) => {
+                    const items = [...form.items];
+                    items[idx] = { ...item, qty: Number(e.target.value) };
+                    setForm({ ...form, items });
+                  }}
+                />
+                <Input
+                  type="number"
+                  value={item.unit_price}
+                  onChange={(e) => {
+                    const items = [...form.items];
+                    items[idx] = { ...item, unit_price: Number(e.target.value) };
+                    setForm({ ...form, items });
+                  }}
+                />
+                <span className="amt">{money(Number(item.qty) * Number(item.unit_price), form.currency, locale)}</span>
+                <button
+                  className="icon-btn"
+                  onClick={() => setForm({ ...form, items: form.items.filter((_: any, i: number) => i !== idx) })}
+                  aria-label={t("common.delete")}
+                >
+                  <Icon name="trash" size={15} />
+                </button>
+              </div>
+            ))}
+          </div>
+          <Button
+            size="sm"
+            variant="ghost"
+            icon="plus"
+            style={{ marginTop: 8 }}
+            onClick={() => setForm({ ...form, items: [...form.items, { description: "", qty: 1, unit_price: 0 }] })}
+          >
+            {t("invoices.addItem")}
+          </Button>
+        </div>
+
+        <div className="form-grid">
+          <Field label={t("invoices.taxRate")}>
+            <Input type="number" value={form.tax_rate} onChange={(e) => setForm({ ...form, tax_rate: Number(e.target.value) })} />
+          </Field>
+          <Field label={t("common.discount")}>
+            <Input type="number" value={form.discount} onChange={(e) => setForm({ ...form, discount: Number(e.target.value) })} />
+          </Field>
+        </div>
+        <Field label={t("invoices.notes")}>
+          <Textarea value={form.notes || ""} onChange={(e) => setForm({ ...form, notes: e.target.value })} />
+        </Field>
+
+        <div className="inv-totals" style={{ width: "100%" }}>
+          <div className="row">
+            <span className="muted">{t("common.subtotal")}</span>
+            <span>{money(subtotal, form.currency, locale)}</span>
+          </div>
+          <div className="row">
+            <span className="muted">{t("common.tax")}</span>
+            <span>{money(tax, form.currency, locale)}</span>
+          </div>
+          <div className="row grand">
+            <span>{t("common.total")}</span>
+            <span>{money(subtotal - Number(form.discount || 0) + tax, form.currency, locale)}</span>
+          </div>
+        </div>
+      </Modal>
+    </>
+  );
+}

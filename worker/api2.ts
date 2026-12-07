@@ -1,0 +1,684 @@
+// NEXORA CRM — HTTP API (inbox, tasks, calendar, invoices, staff, profile, settings, orders, public API)
+import type { Env, Stmt } from "./db";
+import {
+  all, can, exec, fail, getSettings, hashPassword, json, nowIso, one, permissionsFor,
+  requireUser, run, uid, type Ctx, type Route,
+} from "./api";
+
+const log = (env: Env, actorId: string | null, kind: string, subject: string, type = "", id = "") =>
+  exec(env, "INSERT INTO activity (id,actor_id,kind,subject,entity_type,entity_id,created_at) VALUES (?,?,?,?,?,?,?)", [
+    uid("act"), actorId, kind, subject, type, id, nowIso(),
+  ]);
+
+const invoiceTotals = (items: any[], taxRate: number, discount: number) => {
+  const subtotal = items.reduce((s, i) => s + Number(i.qty || 0) * Number(i.unit_price || 0), 0);
+  const tax = ((subtotal - discount) * taxRate) / 100;
+  return { subtotal, tax, total: subtotal - discount + tax };
+};
+
+export const routes2: Route[] = [
+  // ── conversations ────────────────────────────────────────────────────────
+  {
+    method: "GET",
+    path: "/api/conversations",
+    handler: async ({ env, user, query }) => {
+      requireUser({ env, user } as Ctx);
+      const channel = query.get("channel") || "";
+      const scope = query.get("scope") || "all";
+      const where: string[] = ["1=1"];
+      const params: unknown[] = [];
+      if (channel) { where.push("v.channel = ?"); params.push(channel); }
+      if (scope === "mine") { where.push("v.assignee_id = ?"); params.push(user.id); }
+      if (scope === "unread") where.push("v.unread > 0");
+      const rows = await all(env, `SELECT v.*, c.name AS contact_name, c.name_ar AS contact_name_ar, c.email AS contact_email,
+          c.phone AS contact_phone, c.relationship, m.name AS company_name, u.name AS assignee_name, u.hue AS assignee_hue
+        FROM conversations v LEFT JOIN contacts c ON c.id = v.contact_id LEFT JOIN companies m ON m.id = c.company_id
+        LEFT JOIN users u ON u.id = v.assignee_id WHERE ${where.join(" AND ")} ORDER BY v.last_message_at DESC`, params);
+      const counts = await one<any>(env, `SELECT COUNT(*) AS total,
+          SUM(CASE WHEN unread > 0 THEN 1 ELSE 0 END) AS unread,
+          SUM(CASE WHEN channel = 'whatsapp' THEN 1 ELSE 0 END) AS whatsapp,
+          SUM(CASE WHEN channel = 'instagram' THEN 1 ELSE 0 END) AS instagram,
+          SUM(CASE WHEN channel = 'facebook' THEN 1 ELSE 0 END) AS facebook,
+          SUM(CASE WHEN channel = 'email' THEN 1 ELSE 0 END) AS email FROM conversations`);
+      return json({ rows, counts });
+    },
+  },
+  {
+    method: "GET",
+    path: "/api/conversations/:id",
+    handler: async ({ env, user, params }) => {
+      requireUser({ env, user } as Ctx);
+      const conversation = await one<any>(env, `SELECT v.*, c.name AS contact_name, c.email AS contact_email,
+          c.phone AS contact_phone, c.relationship, c.id AS contact_id, m.name AS company_name, u.name AS assignee_name
+        FROM conversations v LEFT JOIN contacts c ON c.id = v.contact_id LEFT JOIN companies m ON m.id = c.company_id
+        LEFT JOIN users u ON u.id = v.assignee_id WHERE v.id = ?`, [params.id]);
+      if (!conversation) return fail("not_found", 404);
+      const messages = await all(env, "SELECT * FROM messages WHERE conversation_id = ? ORDER BY sent_at", [params.id]);
+      return json({ conversation, messages });
+    },
+  },
+  {
+    method: "POST",
+    path: "/api/conversations/:id/messages",
+    handler: async ({ env, user, params, body }) => {
+      requireUser({ env, user } as Ctx);
+      if (!(await can(env, user, "edit_records"))) return fail("forbidden", 403);
+      const text = String(body?.body || "").trim();
+      if (!text) return fail("empty_message");
+      const id = uid("msg");
+      const ts = nowIso();
+      await run(env, [
+        {
+          sql: "INSERT INTO messages (id,conversation_id,direction,author_name,body,sent_at,is_demo) VALUES (?,?,?,?,?,?,0)",
+          params: [id, params.id, "out", user.name, text, ts],
+        },
+        {
+          sql: "UPDATE conversations SET last_message_at = ?, last_message_preview = ?, unread = 0 WHERE id = ?",
+          params: [ts, text.slice(0, 140), params.id],
+        },
+      ]);
+      return json({ id, sent_at: ts });
+    },
+  },
+  {
+    method: "POST",
+    path: "/api/conversations/:id/read",
+    handler: async ({ env, user, params }) => {
+      requireUser({ env, user } as Ctx);
+      await exec(env, "UPDATE conversations SET unread = 0 WHERE id = ?", [params.id]);
+      return json({ ok: true });
+    },
+  },
+  {
+    method: "POST",
+    path: "/api/conversations",
+    handler: async ({ env, user, body }) => {
+      requireUser({ env, user } as Ctx);
+      if (!(await can(env, user, "edit_records"))) return fail("forbidden", 403);
+      if (!body?.contact_id) return fail("contact_required");
+      const id = uid("conv");
+      await exec(env, `INSERT INTO conversations (id,contact_id,channel,subject,status,unread,assignee_id,last_message_at,last_message_preview,created_at,is_demo)
+        VALUES (?,?,?,?,?,?,?,?,?,?,0)`, [
+        id, body.contact_id, body.channel || "whatsapp", body.subject || "", "open", 0, user.id, nowIso(), "", nowIso(),
+      ]);
+      return json({ id });
+    },
+  },
+  {
+    method: "PATCH",
+    path: "/api/conversations/:id",
+    handler: async ({ env, user, params, body }) => {
+      requireUser({ env, user } as Ctx);
+      if (!(await can(env, user, "edit_records"))) return fail("forbidden", 403);
+      const fields: string[] = [];
+      const values: unknown[] = [];
+      for (const key of ["status", "assignee_id", "subject", "channel"]) {
+        if (body?.[key] !== undefined) { fields.push(`${key} = ?`); values.push(body[key]); }
+      }
+      if (!fields.length) return fail("nothing_to_update");
+      values.push(params.id);
+      await exec(env, `UPDATE conversations SET ${fields.join(", ")} WHERE id = ?`, values);
+      return json({ ok: true });
+    },
+  },
+  // ── tasks ────────────────────────────────────────────────────────────────
+  {
+    method: "GET",
+    path: "/api/tasks",
+    handler: async ({ env, user, query }) => {
+      requireUser({ env, user } as Ctx);
+      const scope = query.get("scope") || "all";
+      const where: string[] = ["1=1"];
+      const params: unknown[] = [];
+      if (scope === "mine") { where.push("t.assignee_id = ?"); params.push(user.id); }
+      if (scope === "open") where.push("t.status = 'open'");
+      if (scope === "done") where.push("t.status = 'done'");
+      const rows = await all(env, `SELECT t.*, c.name AS contact_name, d.title AS deal_title,
+          u.name AS assignee_name, u.hue AS assignee_hue
+        FROM tasks t LEFT JOIN contacts c ON c.id = t.contact_id LEFT JOIN deals d ON d.id = t.deal_id
+        LEFT JOIN users u ON u.id = t.assignee_id WHERE ${where.join(" AND ")}
+        ORDER BY CASE WHEN t.status = 'open' THEN 0 ELSE 1 END, t.due_date`, params);
+      const counts = await one<any>(env, `SELECT COUNT(*) AS total,
+          SUM(CASE WHEN status = 'open' THEN 1 ELSE 0 END) AS open_count,
+          SUM(CASE WHEN status = 'open' AND due_date < ? THEN 1 ELSE 0 END) AS overdue,
+          SUM(CASE WHEN status = 'done' THEN 1 ELSE 0 END) AS done_count FROM tasks`,
+        [new Date().toISOString().slice(0, 10)]);
+      return json({ rows, counts });
+    },
+  },
+  {
+    method: "POST",
+    path: "/api/tasks",
+    handler: async ({ env, user, body }) => {
+      requireUser({ env, user } as Ctx);
+      if (!(await can(env, user, "edit_records"))) return fail("forbidden", 403);
+      if (!String(body?.title || "").trim()) return fail("title_required");
+      const id = uid("task");
+      await exec(env, `INSERT INTO tasks (id,title,notes,due_date,priority,status,contact_id,deal_id,assignee_id,created_by,created_at,is_demo)
+        VALUES (?,?,?,?,?,?,?,?,?,?,?,0)`, [
+        id, body.title, body.notes || "", body.due_date || null, body.priority || "normal", "open",
+        body.contact_id || null, body.deal_id || null, body.assignee_id || user.id, user.id, nowIso(),
+      ]);
+      return json({ id });
+    },
+  },
+  {
+    method: "PATCH",
+    path: "/api/tasks/:id",
+    handler: async ({ env, user, params, body }) => {
+      requireUser({ env, user } as Ctx);
+      if (!(await can(env, user, "edit_records"))) return fail("forbidden", 403);
+      const fields: string[] = [];
+      const values: unknown[] = [];
+      for (const key of ["title", "notes", "due_date", "priority", "status", "contact_id", "deal_id", "assignee_id"]) {
+        if (body?.[key] !== undefined) { fields.push(`${key} = ?`); values.push(body[key]); }
+      }
+      if (body?.status !== undefined) {
+        fields.push("completed_at = ?");
+        values.push(body.status === "done" ? nowIso() : null);
+      }
+      if (!fields.length) return fail("nothing_to_update");
+      values.push(params.id);
+      await exec(env, `UPDATE tasks SET ${fields.join(", ")} WHERE id = ?`, values);
+      return json({ ok: true });
+    },
+  },
+  {
+    method: "DELETE",
+    path: "/api/tasks/:id",
+    handler: async ({ env, user, params }) => {
+      requireUser({ env, user } as Ctx);
+      if (!(await can(env, user, "edit_records"))) return fail("forbidden", 403);
+      await exec(env, "DELETE FROM tasks WHERE id = ?", [params.id]);
+      return json({ ok: true });
+    },
+  },
+  // ── calendar ─────────────────────────────────────────────────────────────
+  {
+    method: "GET",
+    path: "/api/events",
+    handler: async ({ env, user, query }) => {
+      requireUser({ env, user } as Ctx);
+      const from = query.get("from") || new Date(Date.now() - 30 * 864e5).toISOString();
+      const to = query.get("to") || new Date(Date.now() + 60 * 864e5).toISOString();
+      const rows = await all(env, `SELECT e.*, c.name AS contact_name, u.name AS owner_name, u.hue AS owner_hue
+        FROM events e LEFT JOIN contacts c ON c.id = e.contact_id LEFT JOIN users u ON u.id = e.owner_id
+        WHERE e.start_at >= ? AND e.start_at <= ? ORDER BY e.start_at`, [from, to]);
+      return json({ rows });
+    },
+  },
+  {
+    method: "POST",
+    path: "/api/events",
+    handler: async ({ env, user, body }) => {
+      requireUser({ env, user } as Ctx);
+      if (!(await can(env, user, "edit_records"))) return fail("forbidden", 403);
+      if (!String(body?.title || "").trim() || !body?.start_at) return fail("invalid_input");
+      const id = uid("evt");
+      await exec(env, `INSERT INTO events (id,title,type,start_at,end_at,location,contact_id,owner_id,notes,created_at,is_demo)
+        VALUES (?,?,?,?,?,?,?,?,?,?,0)`, [
+        id, body.title, body.type || "meeting", body.start_at, body.end_at || null, body.location || "",
+        body.contact_id || null, body.owner_id || user.id, body.notes || "", nowIso(),
+      ]);
+      return json({ id });
+    },
+  },
+  {
+    method: "PATCH",
+    path: "/api/events/:id",
+    handler: async ({ env, user, params, body }) => {
+      requireUser({ env, user } as Ctx);
+      if (!(await can(env, user, "edit_records"))) return fail("forbidden", 403);
+      const fields: string[] = [];
+      const values: unknown[] = [];
+      for (const key of ["title", "type", "start_at", "end_at", "location", "contact_id", "owner_id", "notes"]) {
+        if (body?.[key] !== undefined) { fields.push(`${key} = ?`); values.push(body[key]); }
+      }
+      if (!fields.length) return fail("nothing_to_update");
+      values.push(params.id);
+      await exec(env, `UPDATE events SET ${fields.join(", ")} WHERE id = ?`, values);
+      return json({ ok: true });
+    },
+  },
+  {
+    method: "DELETE",
+    path: "/api/events/:id",
+    handler: async ({ env, user, params }) => {
+      requireUser({ env, user } as Ctx);
+      if (!(await can(env, user, "edit_records"))) return fail("forbidden", 403);
+      await exec(env, "DELETE FROM events WHERE id = ?", [params.id]);
+      return json({ ok: true });
+    },
+  },
+  // ── invoices ─────────────────────────────────────────────────────────────
+  {
+    method: "GET",
+    path: "/api/invoices",
+    handler: async ({ env, user }) => {
+      requireUser({ env, user } as Ctx);
+      const rows = await all(env, `SELECT v.*, c.name AS contact_name, c.email AS contact_email, m.name AS company_name,
+          (SELECT COALESCE(SUM(qty * unit_price),0) FROM invoice_items i WHERE i.invoice_id = v.id) AS subtotal
+        FROM invoices v LEFT JOIN contacts c ON c.id = v.contact_id LEFT JOIN companies m ON m.id = c.company_id
+        ORDER BY v.issue_date DESC`);
+      const withTotals = rows.map((r: any) => {
+        const t = invoiceTotals([{ qty: 1, unit_price: r.subtotal }], r.tax_rate, r.discount);
+        return { ...r, total: t.total, tax: t.tax };
+      });
+      const counts = await one<any>(env, `SELECT COUNT(*) AS total,
+          SUM(CASE WHEN status = 'draft' THEN 1 ELSE 0 END) AS draft,
+          SUM(CASE WHEN status = 'sent' THEN 1 ELSE 0 END) AS sent,
+          SUM(CASE WHEN status = 'paid' THEN 1 ELSE 0 END) AS paid FROM invoices`);
+      return json({ rows: withTotals, counts });
+    },
+  },
+  {
+    method: "GET",
+    path: "/api/invoices/:id",
+    handler: async ({ env, user, params }) => {
+      requireUser({ env, user } as Ctx);
+      const invoice = await one<any>(env, `SELECT v.*, c.name AS contact_name, c.email AS contact_email, c.phone AS contact_phone,
+          c.title AS contact_title, m.name AS company_name, m.city AS company_city, m.country AS company_country,
+          d.title AS deal_title
+        FROM invoices v LEFT JOIN contacts c ON c.id = v.contact_id LEFT JOIN companies m ON m.id = c.company_id
+        LEFT JOIN deals d ON d.id = v.deal_id WHERE v.id = ?`, [params.id]);
+      if (!invoice) return fail("not_found", 404);
+      const items = await all(env, "SELECT * FROM invoice_items WHERE invoice_id = ? ORDER BY position", [params.id]);
+      const totals = invoiceTotals(items, invoice.tax_rate, invoice.discount);
+      const settings = await getSettings(env);
+      return json({ invoice, items, totals, settings });
+    },
+  },
+  {
+    method: "POST",
+    path: "/api/invoices",
+    handler: async ({ env, user, body }) => {
+      requireUser({ env, user } as Ctx);
+      if (!(await can(env, user, "manage_finance"))) return fail("forbidden", 403);
+      const items: any[] = Array.isArray(body?.items) ? body.items : [];
+      if (!items.length) return fail("items_required");
+      const year = new Date().getFullYear();
+      const last = await one<any>(env, "SELECT number FROM invoices ORDER BY created_at DESC LIMIT 1");
+      const nextNum = last?.number?.match(/(\d+)$/)?.[1];
+      const number = `INV-${year}-${nextNum ? Number(nextNum) + 1 : 1001}`;
+      const id = uid("inv");
+      const statements: Stmt[] = [{
+        sql: `INSERT INTO invoices (id,number,contact_id,deal_id,issue_date,due_date,currency,status,tax_rate,discount,notes,created_at,updated_at,is_demo)
+              VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,0)`,
+        params: [id, number, body.contact_id || null, body.deal_id || null, body.issue_date || nowIso().slice(0, 10),
+          body.due_date || null, body.currency || "EGP", body.status || "draft", Number(body.tax_rate ?? 14),
+          Number(body.discount ?? 0), body.notes || "", nowIso(), nowIso()],
+      }];
+      items.forEach((it, i) => statements.push({
+        sql: "INSERT INTO invoice_items (id,invoice_id,description,description_ar,qty,unit_price,position) VALUES (?,?,?,?,?,?,?)",
+        params: [uid("item"), id, it.description || "", it.description_ar || "", Number(it.qty ?? 1), Number(it.unit_price ?? 0), i],
+      }));
+      await run(env, statements);
+      await log(env, user.id, "invoice", `created invoice ${number}`, "invoice", id);
+      return json({ id, number });
+    },
+  },
+  {
+    method: "PATCH",
+    path: "/api/invoices/:id",
+    handler: async ({ env, user, params, body }) => {
+      requireUser({ env, user } as Ctx);
+      if (!(await can(env, user, "manage_finance"))) return fail("forbidden", 403);
+      const fields: string[] = [];
+      const values: unknown[] = [];
+      for (const key of ["contact_id", "deal_id", "issue_date", "due_date", "currency", "status", "tax_rate", "discount", "notes"]) {
+        if (body?.[key] !== undefined) { fields.push(`${key} = ?`); values.push(body[key]); }
+      }
+      if (body?.items) {
+        const statements: Stmt[] = [{ sql: "DELETE FROM invoice_items WHERE invoice_id = ?", params: [params.id] }];
+        (body.items as any[]).forEach((it, i) => statements.push({
+          sql: "INSERT INTO invoice_items (id,invoice_id,description,description_ar,qty,unit_price,position) VALUES (?,?,?,?,?,?,?)",
+          params: [uid("item"), params.id, it.description || "", it.description_ar || "", Number(it.qty ?? 1), Number(it.unit_price ?? 0), i],
+        }));
+        await run(env, statements);
+      }
+      if (fields.length) {
+        fields.push("updated_at = ?"); values.push(nowIso()); values.push(params.id);
+        await exec(env, `UPDATE invoices SET ${fields.join(", ")} WHERE id = ?`, values);
+      }
+      if (body?.status) {
+        const inv = await one<any>(env, "SELECT number FROM invoices WHERE id = ?", [params.id]);
+        await log(env, user.id, "invoice", `marked ${inv?.number} as ${body.status}`, "invoice", params.id);
+      }
+      return json({ ok: true });
+    },
+  },
+  {
+    method: "DELETE",
+    path: "/api/invoices/:id",
+    handler: async ({ env, user, params }) => {
+      requireUser({ env, user } as Ctx);
+      if (!(await can(env, user, "manage_finance"))) return fail("forbidden", 403);
+      await run(env, [
+        { sql: "DELETE FROM invoice_items WHERE invoice_id = ?", params: [params.id] },
+        { sql: "DELETE FROM invoices WHERE id = ?", params: [params.id] },
+      ]);
+      return json({ ok: true });
+    },
+  },
+  // ── staff, teams, roles ──────────────────────────────────────────────────
+  {
+    method: "GET",
+    path: "/api/staff",
+    handler: async ({ env, user }) => {
+      requireUser({ env, user } as Ctx);
+      const [users, teams, settings] = await Promise.all([
+        all(env, `SELECT u.id,u.name,u.name_ar,u.email,u.role,u.title,u.title_ar,u.team_id,u.manager_id,u.status,u.hue,
+            u.quota_monthly,u.phone,u.created_at,
+            (SELECT COUNT(*) FROM contacts c WHERE c.owner_id = u.id) AS contacts_owned,
+            (SELECT COALESCE(SUM(d.value),0) FROM deals d WHERE d.owner_id = u.id AND d.stage_id = 'won') AS won_value,
+            (SELECT COALESCE(SUM(d.value),0) FROM deals d WHERE d.owner_id = u.id AND d.stage_id NOT IN ('won','lost')) AS pipeline_value
+          FROM users u ORDER BY u.created_at`),
+        all(env, `SELECT t.*, (SELECT COUNT(*) FROM users u WHERE u.team_id = t.id) AS member_count,
+            (SELECT COALESCE(SUM(d.value),0) FROM deals d JOIN users u2 ON u2.id = d.owner_id
+              WHERE u2.team_id = t.id AND d.stage_id NOT IN ('won','lost')) AS pipeline_value
+          FROM teams t ORDER BY t.created_at`),
+        getSettings(env),
+      ]);
+      return json({ users, teams, rolePermissions: JSON.parse(settings.role_permissions || "{}") });
+    },
+  },
+  {
+    method: "POST",
+    path: "/api/staff",
+    handler: async ({ env, user, body }) => {
+      requireUser({ env, user } as Ctx);
+      if (!(await can(env, user, "manage_staff"))) return fail("forbidden", 403);
+      const email = String(body?.email || "").trim().toLowerCase();
+      const name = String(body?.name || "").trim();
+      if (!name || !email.includes("@")) return fail("invalid_input");
+      const existing = await one<any>(env, "SELECT id FROM users WHERE lower(email) = ?", [email]);
+      if (existing) return fail("email_taken", 409);
+      const password = String(body?.password || "") || `Nexora-${Math.random().toString(36).slice(2, 8)}`;
+      if (password.length < 8) return fail("password_too_short");
+      const id = uid("usr");
+      await exec(env, `INSERT INTO users (id,name,name_ar,email,password_hash,role,title,title_ar,team_id,manager_id,quota_monthly,status,phone,hue,created_at,is_demo)
+        VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,0)`, [
+        id, name, body?.name_ar || "", email, await hashPassword(password), body?.role || "agent",
+        body?.title || "", body?.title_ar || "", body?.team_id || null, body?.manager_id || null,
+        Number(body?.quota_monthly ?? 0), "active", body?.phone || "", Math.floor(Math.random() * 60) + 230, nowIso(),
+      ]);
+      await log(env, user.id, "staff", `added ${name} as ${body?.role || "agent"}`, "user", id);
+      return json({ id, password });
+    },
+  },
+  {
+    method: "PATCH",
+    path: "/api/staff/:id",
+    handler: async ({ env, user, params, body }) => {
+      requireUser({ env, user } as Ctx);
+      if (!(await can(env, user, "manage_staff"))) return fail("forbidden", 403);
+      const target = await one<any>(env, "SELECT * FROM users WHERE id = ?", [params.id]);
+      if (!target) return fail("not_found", 404);
+      if (target.role === "owner" && user.role !== "owner") return fail("forbidden", 403);
+      const fields: string[] = [];
+      const values: unknown[] = [];
+      for (const key of ["name", "name_ar", "title", "title_ar", "role", "team_id", "manager_id", "quota_monthly", "status", "phone"]) {
+        if (body?.[key] !== undefined) { fields.push(`${key} = ?`); values.push(body[key]); }
+      }
+      if (body?.password) {
+        if (String(body.password).length < 8) return fail("password_too_short");
+        fields.push("password_hash = ?");
+        values.push(await hashPassword(String(body.password)));
+      }
+      if (!fields.length) return fail("nothing_to_update");
+      values.push(params.id);
+      await exec(env, `UPDATE users SET ${fields.join(", ")} WHERE id = ?`, values);
+      return json({ ok: true });
+    },
+  },
+  {
+    method: "DELETE",
+    path: "/api/staff/:id",
+    handler: async ({ env, user, params }) => {
+      requireUser({ env, user } as Ctx);
+      if (!(await can(env, user, "manage_staff"))) return fail("forbidden", 403);
+      if (params.id === user.id) return fail("cannot_delete_self");
+      const target = await one<any>(env, "SELECT role FROM users WHERE id = ?", [params.id]);
+      if (target?.role === "owner") return fail("cannot_delete_owner");
+      await run(env, [
+        { sql: "UPDATE users SET manager_id = NULL WHERE manager_id = ?", params: [params.id] },
+        { sql: "UPDATE contacts SET owner_id = NULL WHERE owner_id = ?", params: [params.id] },
+        { sql: "UPDATE deals SET owner_id = NULL WHERE owner_id = ?", params: [params.id] },
+        { sql: "UPDATE tasks SET assignee_id = NULL WHERE assignee_id = ?", params: [params.id] },
+        { sql: "DELETE FROM sessions WHERE user_id = ?", params: [params.id] },
+        { sql: "DELETE FROM users WHERE id = ?", params: [params.id] },
+      ]);
+      return json({ ok: true });
+    },
+  },
+  {
+    method: "POST",
+    path: "/api/teams",
+    handler: async ({ env, user, body }) => {
+      requireUser({ env, user } as Ctx);
+      if (!(await can(env, user, "manage_staff"))) return fail("forbidden", 403);
+      if (!String(body?.name || "").trim()) return fail("name_required");
+      const id = uid("team");
+      await exec(env, "INSERT INTO teams (id,name,name_ar,lead_id,focus,created_at) VALUES (?,?,?,?,?,?)", [
+        id, body.name, body.name_ar || "", body.lead_id || null, body.focus || "", nowIso(),
+      ]);
+      return json({ id });
+    },
+  },
+  {
+    method: "PATCH",
+    path: "/api/teams/:id",
+    handler: async ({ env, user, params, body }) => {
+      requireUser({ env, user } as Ctx);
+      if (!(await can(env, user, "manage_staff"))) return fail("forbidden", 403);
+      const fields: string[] = [];
+      const values: unknown[] = [];
+      for (const key of ["name", "name_ar", "lead_id", "focus"]) {
+        if (body?.[key] !== undefined) { fields.push(`${key} = ?`); values.push(body[key]); }
+      }
+      if (!fields.length) return fail("nothing_to_update");
+      values.push(params.id);
+      await exec(env, `UPDATE teams SET ${fields.join(", ")} WHERE id = ?`, values);
+      return json({ ok: true });
+    },
+  },
+  {
+    method: "DELETE",
+    path: "/api/teams/:id",
+    handler: async ({ env, user, params }) => {
+      requireUser({ env, user } as Ctx);
+      if (!(await can(env, user, "manage_staff"))) return fail("forbidden", 403);
+      await run(env, [
+        { sql: "UPDATE users SET team_id = NULL WHERE team_id = ?", params: [params.id] },
+        { sql: "DELETE FROM teams WHERE id = ?", params: [params.id] },
+      ]);
+      return json({ ok: true });
+    },
+  },
+  {
+    method: "PATCH",
+    path: "/api/roles/:role",
+    handler: async ({ env, user, params, body }) => {
+      requireUser({ env, user } as Ctx);
+      if (!(await can(env, user, "manage_staff"))) return fail("forbidden", 403);
+      if (params.role === "owner" && user.role !== "owner") return fail("forbidden", 403);
+      const settings = await getSettings(env);
+      const map = JSON.parse(settings.role_permissions || "{}");
+      if (!map[params.role]) return fail("unknown_role", 404);
+      map[params.role] = Array.isArray(body?.permissions) ? body.permissions : map[params.role];
+      await exec(env, "UPDATE settings SET value = ? WHERE key = 'role_permissions'", [JSON.stringify(map)]);
+      return json({ ok: true, permissions: map });
+    },
+  },
+  // ── profile ──────────────────────────────────────────────────────────────
+  {
+    method: "GET",
+    path: "/api/profile",
+    handler: async ({ env, user }) => {
+      requireUser({ env, user } as Ctx);
+      const [me, team, manager, stats, deals, activity, tasks] = await Promise.all([
+        one<any>(env, "SELECT * FROM users WHERE id = ?", [user.id]),
+        user.team_id ? one<any>(env, "SELECT * FROM teams WHERE id = ?", [user.team_id]) : null,
+        user.manager_id ? one<any>(env, "SELECT id,name,name_ar,title,title_ar,hue FROM users WHERE id = ?", [user.manager_id]) : null,
+        one<any>(env, `SELECT
+            (SELECT COUNT(*) FROM deals WHERE owner_id = ? AND stage_id = 'won') AS won_count,
+            (SELECT COALESCE(SUM(value),0) FROM deals WHERE owner_id = ? AND stage_id = 'won') AS won_value,
+            (SELECT COALESCE(SUM(value),0) FROM deals WHERE owner_id = ? AND stage_id NOT IN ('won','lost')) AS pipeline_value,
+            (SELECT COUNT(*) FROM deals WHERE owner_id = ? AND stage_id NOT IN ('won','lost')) AS open_deals,
+            (SELECT COUNT(*) FROM contacts WHERE owner_id = ?) AS contacts_owned,
+            (SELECT COUNT(*) FROM tasks WHERE assignee_id = ? AND status = 'open') AS tasks_open,
+            (SELECT COUNT(*) FROM tasks WHERE assignee_id = ? AND status = 'done') AS tasks_done,
+            (SELECT COUNT(*) FROM conversations WHERE assignee_id = ? AND unread > 0) AS unread`,
+          [user.id, user.id, user.id, user.id, user.id, user.id, user.id, user.id]),
+        all(env, `SELECT d.*, m.name AS company_name FROM deals d LEFT JOIN companies m ON m.id = d.company_id
+                  WHERE d.owner_id = ? ORDER BY d.updated_at DESC LIMIT 8`, [user.id]),
+        all(env, `SELECT a.*, u.name AS actor_name, u.hue AS actor_hue FROM activity a LEFT JOIN users u ON u.id = a.actor_id
+                  WHERE a.actor_id = ? ORDER BY a.created_at DESC LIMIT 10`, [user.id]),
+        all(env, `SELECT t.*, c.name AS contact_name FROM tasks t LEFT JOIN contacts c ON c.id = t.contact_id
+                  WHERE t.assignee_id = ? AND t.status = 'open' ORDER BY t.due_date LIMIT 6`, [user.id]),
+      ]);
+      const perms = await permissionsFor(env, user.role);
+      const attainment = me?.quota_monthly > 0 ? Math.round(((stats.won_value || 0) / me.quota_monthly) * 100) : null;
+      return json({ me: { ...me, permissions: perms }, team, manager, stats: { ...stats, attainment }, deals, activity, tasks });
+    },
+  },
+  // ── settings ─────────────────────────────────────────────────────────────
+  {
+    method: "GET",
+    path: "/api/settings",
+    handler: async ({ env, user }) => {
+      requireUser({ env, user } as Ctx);
+      const settings = await getSettings(env);
+      return json({ settings });
+    },
+  },
+  {
+    method: "PATCH",
+    path: "/api/settings",
+    handler: async ({ env, user, body }) => {
+      requireUser({ env, user } as Ctx);
+      if (!(await can(env, user, "manage_settings"))) return fail("forbidden", 403);
+      const allowed = [
+        "workspace_name", "workspace_plan", "currency", "timezone", "default_locale",
+        "storefront_name", "storefront_tagline", "storefront_accent", "storefront_whatsapp",
+        "storefront_currency", "storefront_products",
+      ];
+      const statements: Stmt[] = [];
+      for (const key of allowed) {
+        if (body?.[key] !== undefined) {
+          statements.push({ sql: "INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)", params: [key, String(body[key])] });
+        }
+      }
+      if (!statements.length) return fail("nothing_to_update");
+      await run(env, statements);
+      return json({ ok: true });
+    },
+  },
+  // ── orders (from connected websites) ─────────────────────────────────────
+  {
+    method: "GET",
+    path: "/api/orders",
+    handler: async ({ env, user, query }) => {
+      requireUser({ env, user } as Ctx);
+      const status = query.get("status") || "";
+      const params: unknown[] = [];
+      let clause = "1=1";
+      if (status) { clause = "o.status = ?"; params.push(status); }
+      const rows = await all(env, `SELECT o.*, c.name AS contact_name FROM orders o
+        LEFT JOIN contacts c ON c.id = o.contact_id WHERE ${clause} ORDER BY o.created_at DESC LIMIT 200`, params);
+      const counts = await one<any>(env, `SELECT COUNT(*) AS total,
+          SUM(CASE WHEN status = 'new' THEN 1 ELSE 0 END) AS new_count,
+          SUM(CASE WHEN status = 'processing' THEN 1 ELSE 0 END) AS processing,
+          SUM(CASE WHEN status = 'fulfilled' THEN 1 ELSE 0 END) AS fulfilled,
+          COALESCE(SUM(CASE WHEN status != 'cancelled' THEN total ELSE 0 END),0) AS revenue FROM orders`);
+      return json({ rows, counts });
+    },
+  },
+  {
+    method: "PATCH",
+    path: "/api/orders/:id",
+    handler: async ({ env, user, params, body }) => {
+      requireUser({ env, user } as Ctx);
+      if (!(await can(env, user, "edit_records"))) return fail("forbidden", 403);
+      if (!body?.status) return fail("status_required");
+      await exec(env, "UPDATE orders SET status = ? WHERE id = ?", [body.status, params.id]);
+      return json({ ok: true });
+    },
+  },
+  {
+    method: "POST",
+    path: "/api/settings/storefront/key",
+    handler: async ({ env, user }) => {
+      requireUser({ env, user } as Ctx);
+      if (!(await can(env, user, "manage_settings"))) return fail("forbidden", 403);
+      const key = `nx_${crypto.randomUUID().replace(/-/g, "")}`;
+      await exec(env, "INSERT OR REPLACE INTO settings (key, value) VALUES ('storefront_api_key', ?)", [key]);
+      return json({ key });
+    },
+  },
+  // ── public API for a client's website ────────────────────────────────────
+  {
+    method: "GET",
+    path: "/api/public/storefront",
+    handler: async ({ env }) => {
+      const settings = await getSettings(env);
+      let publicKey = settings.storefront_public_key;
+      if (!publicKey) {
+        publicKey = `nxpk_${crypto.randomUUID().replace(/-/g, "")}`;
+        await exec(env, "INSERT OR REPLACE INTO settings (key, value) VALUES ('storefront_public_key', ?)", [publicKey]);
+      }
+      return json({
+        name: settings.storefront_name,
+        tagline: settings.storefront_tagline,
+        accent: settings.storefront_accent,
+        whatsapp: settings.storefront_whatsapp,
+        currency: settings.storefront_currency,
+        products: JSON.parse(settings.storefront_products || "[]"),
+        public_key: publicKey,
+      });
+    },
+  },
+  {
+    method: "POST",
+    path: "/api/public/orders",
+    handler: async ({ env, req, body }) => {
+      const settings = await getSettings(env);
+      const accepted = [settings.storefront_api_key, settings.storefront_public_key].filter(Boolean);
+      const provided = req.headers.get("x-nexora-key") || body?.key || "";
+      if (!accepted.length) return fail("storefront_key_not_set", 403);
+      if (!accepted.includes(provided)) return fail("invalid_key", 401);
+      const items: any[] = Array.isArray(body?.items) ? body.items : [];
+      if (!items.length) return fail("items_required");
+      const customerName = String(body?.customer?.name || "").trim();
+      const email = String(body?.customer?.email || "").trim().toLowerCase();
+      if (!customerName || !email) return fail("customer_required");
+      let contact = await one<any>(env, "SELECT id FROM contacts WHERE lower(email) = ?", [email]);
+      const statements: Stmt[] = [];
+      let contactId = contact?.id;
+      if (!contactId) {
+        contactId = uid("con");
+        statements.push({
+          sql: `INSERT INTO contacts (id,name,email,phone,relationship,source,tags,notes,last_activity_at,created_at,updated_at,is_demo)
+                VALUES (?,?,?,?,?,?,?,?,?,?,?,0)`,
+          params: [contactId, customerName, email, body?.customer?.phone || "", "prospect", "Storefront", "", "", nowIso(), nowIso(), nowIso()],
+        });
+      }
+      const total = items.reduce((s, i) => s + Number(i.qty || 1) * Number(i.price || 0), 0);
+      const orderId = uid("ord");
+      const number = `SO-${new Date().getFullYear()}-${Math.floor(1000 + Math.random() * 9000)}`;
+      statements.push({
+        sql: `INSERT INTO orders (id,number,contact_id,customer_name,customer_email,customer_phone,address,city,channel,total,currency,status,items_json,note,source,created_at,is_demo)
+              VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,0)`,
+        params: [orderId, number, contactId, customerName, email, body?.customer?.phone || "", body?.customer?.address || "",
+          body?.customer?.city || "", body?.channel || "storefront", total, body?.currency || settings.storefront_currency,
+          "new", JSON.stringify(items), body?.note || "", "website", nowIso()],
+      });
+      statements.push({
+        sql: "INSERT INTO activity (id,actor_id,kind,subject,entity_type,entity_id,created_at) VALUES (?,?,?,?,?,?,?)",
+        params: [uid("act"), null, "order", `new website order ${number} from ${customerName}`, "order", orderId, nowIso()],
+      });
+      await run(env, statements);
+      return json({ ok: true, order_number: number, total }, 201);
+    },
+  },
+];
