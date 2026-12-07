@@ -45,9 +45,19 @@ export default function Contacts() {
   const [companyForm, setCompanyForm] = useState<any>({});
   const [companyOpen, setCompanyOpen] = useState(false);
   const [confirmCompany, setConfirmCompany] = useState<any>(null);
+  const [facets, setFacets] = useState<any>({ all_count: 0, customers: 0, prospects: 0, companies: 0 });
   const [saving, setSaving] = useState(false);
 
   const pageSize = 8;
+
+  const loadFacets = async () => {
+    try {
+      const res = await api.get<any>("/api/contacts?page=1&pageSize=1");
+      if (res?.facets) setFacets(res.facets);
+    } catch {
+      /* keep the last counts */
+    }
+  };
 
   const load = async () => {
     setLoading(true);
@@ -55,13 +65,16 @@ export default function Contacts() {
       if (tab === "companies") {
         const res = await api.get<any>(`/api/companies?q=${encodeURIComponent(q)}`);
         setData({ rows: res.rows, total: res.rows.length });
+        await loadFacets();
       } else {
         const rel = tab === "customers" ? "customer" : tab === "prospects" ? "prospect" : relationship;
         const params = new URLSearchParams({ page: String(page), pageSize: String(pageSize) });
         if (q) params.set("q", q);
         if (rel) params.set("relationship", rel);
         if (owner) params.set("owner", owner);
-        setData(await api.get<any>(`/api/contacts?${params}`));
+        const res = await api.get<any>(`/api/contacts?${params}`);
+        setData(res);
+        if (res?.facets) setFacets(res.facets);
       }
     } finally {
       setLoading(false);
@@ -80,7 +93,6 @@ export default function Contacts() {
     localStorage.setItem("nx_contact_cols", JSON.stringify(columns));
   }, [columns]);
 
-  const facets = data?.facets ?? { all_count: 0, customers: 0, prospects: 0, companies: 0 };
   const totalPages = Math.max(1, Math.ceil((data?.total ?? 0) / pageSize));
 
   const openNew = () => {
