@@ -137,14 +137,6 @@ export default function Login({ mode, onDone }: { mode: "setup" | "login"; onDon
             </Button>
           </form>
 
-          {mode === "login" ? (
-            <div className="auth-hint">
-              <div style={{ marginBottom: 6 }}>{t("auth.demoHint")}</div>
-              <div>
-                {t("auth.demoVisitor")}: <code>demo@nexora.demo</code> · <code>Demo.Nexora2026</code>
-              </div>
-            </div>
-          ) : null}
         </div>
       </div>
     </div>

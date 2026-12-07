@@ -410,7 +410,6 @@ function Shell({
           </div>
         </header>
 
-        {boot.demo.seeded ? <DemoBanner t={t} navigate={navigate} /> : null}
 
         <main className="page">
           <Suspense fallback={<div style={{ padding: 40 }}><Spinner label={t("common.loading")} /></div>}>
@@ -424,15 +423,6 @@ function Shell({
   );
 }
 
-function DemoBanner({ t, navigate }: { t: (k: string) => string; navigate: (p: string) => void }) {
-  return (
-    <div className="demo-banner">
-      <span className="demo-chip">{t("common.demo")}</span>
-      <span>{t("common.demoBanner")}</span>
-      <button onClick={() => navigate("/settings")}>{t("common.removeDemo")}</button>
-    </div>
-  );
-}
 
 function Routes({ path, navigate, boot, can }: { path: string; navigate: (p: string) => void; boot: Boot; can: (p: string) => boolean }) {
   const clean = path.split("?")[0];
