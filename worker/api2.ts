@@ -606,6 +606,16 @@ export const routes2: Route[] = [
     },
   },
   {
+    method: "DELETE",
+    path: "/api/orders/:id",
+    handler: async ({ env, user, params }) => {
+      requireUser({ env, user } as Ctx);
+      if (!(await can(env, user, "delete_records"))) return fail("forbidden", 403);
+      await exec(env, "DELETE FROM orders WHERE id = ?", [params.id]);
+      return json({ ok: true });
+    },
+  },
+  {
     method: "POST",
     path: "/api/settings/storefront/key",
     handler: async ({ env, user }) => {

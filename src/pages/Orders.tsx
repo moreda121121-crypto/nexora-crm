@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from "react";
 import { api, fmtDate, money, num, relTime } from "../api";
 import { useApp } from "../App";
-import { Button, EmptyState, Field, Icon, Modal, Pill, Spinner, useToast } from "../ui";
+import { Button, ConfirmButton, EmptyState, Field, Icon, Modal, Pill, Spinner, useToast } from "../ui";
 
 const TONE: Record<string, string> = { new: "purple", processing: "warn", fulfilled: "ok", cancelled: "danger" };
 
@@ -53,6 +53,17 @@ export default function Orders() {
       if (detail?.id === orderId) setDetail((d: any) => ({ ...d, status: next }));
     } catch (e: any) {
       toast.push(t("error.generic"), "error");
+    }
+  };
+
+  const deleteOrder = async (orderId: string) => {
+    try {
+      await api.del(`/api/orders/${orderId}`);
+      setDetail(null);
+      await load();
+      toast.push(t("orders.deleted"));
+    } catch (e: any) {
+      toast.push(e.status === 403 ? t("error.forbidden") : t("error.generic"), "error");
     }
   };
 
@@ -177,6 +188,17 @@ fetch("${endpoint}", {
               <Button variant="primary" icon="check" onClick={() => setOrderStatus(detail.id, "fulfilled")}>
                 {t("orders.markFulfilled")}
               </Button>
+            ) : null}
+            {detail ? (
+              <ConfirmButton
+                title={t("orders.delete")}
+                body={t("orders.deleteConfirm")}
+                confirmLabel={t("orders.delete")}
+                cancelLabel={t("common.cancel")}
+                onConfirm={() => deleteOrder(detail.id)}
+              >
+                {t("orders.delete")}
+              </ConfirmButton>
             ) : null}
             <Button onClick={() => setDetail(null)}>{t("common.close")}</Button>
           </>
