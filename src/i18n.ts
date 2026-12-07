@@ -108,6 +108,12 @@ const en = {
     markAll: "Mark all read",
     empty: "You are all caught up.",
   },
+  notif: {
+    order: "New website order",
+    message: "New message",
+    invoice: "Invoice sent",
+    staff: "New teammate",
+  },
   relationship: { customer: "Customer", prospect: "Prospect", partner: "Partner" },
   auth: {
     welcome: "Welcome back",
@@ -715,6 +721,12 @@ const ar: Dict = {
   notifications: {
     markAll: "تعليم الكل كمقروء",
     empty: "لا إشعارات جديدة.",
+  },
+  notif: {
+    order: "طلب جديد من الموقع",
+    message: "رسالة جديدة",
+    invoice: "تم إرسال فاتورة",
+    staff: "عضو جديد في الفريق",
   },
   relationship: { customer: "عميل", prospect: "عميل محتمل", partner: "شريك" },
   auth: {

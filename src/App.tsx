@@ -255,7 +255,7 @@ function NotificationsBell({ navigate, t }: { navigate: (p: string) => void; t: 
               <button key={row.id} className={`notif-item ${row.read ? "" : "unread"}`} onClick={() => openItem(row)}>
                 <span className="notif-dot" />
                 <span>
-                  <strong>{row.title}</strong>
+                  <strong>{t(`notif.${row.kind}`) !== `notif.${row.kind}` ? t(`notif.${row.kind}`) : row.title}</strong>
                   {row.body ? <em>{row.body}</em> : null}
                   <small>{new Date(row.created_at).toLocaleString(undefined, { day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit" })}</small>
                 </span>

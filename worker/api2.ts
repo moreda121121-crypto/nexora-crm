@@ -689,7 +689,7 @@ export const routes2: Route[] = [
         params: [uid("act"), null, "order", `new website order ${number} from ${customerName}`, "order", orderId, nowIso()],
       });
       await run(env, statements);
-      await notify(env, null, "order", `New website order ${number}`, `${customerName} · ${settings.storefront_currency} ${total}`, "/orders");
+      await notify(env, null, "order", number, `${customerName} · ${settings.storefront_currency} ${total}`, "/orders");
       return json({ ok: true, order_number: number, total }, 201);
     },
   },
