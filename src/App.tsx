@@ -109,12 +109,19 @@ export default function App() {
 
   useEffect(() => {
     (async () => {
-      const s = await api.get<{ needsSetup: boolean; signedIn: boolean }>("/api/auth/state");
+      // One request answers "is this workspace set up", "am I signed in" and
+      // "what is my boot payload", so the first paint waits on a single cold
+      // start instead of two.
+      const s = await api.get<{ needsSetup: boolean; signedIn: boolean; boot?: Boot }>("/api/session");
       if (s.needsSetup) return setState("setup");
-      if (!s.signedIn) return setState("login");
-      await loadBoot();
+      if (!s.signedIn || !s.boot) return setState("login");
+      setBoot(s.boot);
+      setState("ready");
+      if (!localStorage.getItem("nx_locale")) {
+        setLocaleState((s.boot.settings.default_locale as Locale) || "en");
+      }
     })().catch(() => setState("login"));
-  }, [loadBoot]);
+  }, []);
 
   const setLocale = useCallback((l: Locale) => {
     setLocaleState(l);

@@ -1,6 +1,6 @@
 import { Database } from "./db";
 import type { Env } from "./db";
-import { HttpError, currentUser, fail, getSettings, routes } from "./api";
+import { HttpError, clearBootCache, currentUser, fail, getSettings, routes, run } from "./api";
 import { routes2 } from "./api2";
 import { routes3 } from "./api3";
 import { routes4 } from "./api4";
@@ -72,7 +72,9 @@ async function handleApi(req: Request, env: Env): Promise<Response> {
       }
     }
     try {
-      const user = await currentUser(env, req);
+      // /api/session resolves the session itself inside its single batched
+      // round trip; looking it up here first would double the cost.
+      const user = url.pathname === "/api/session" ? null : await currentUser(env, req);
       if (user && req.method !== "GET" && req.method !== "HEAD" && !CSRF_EXEMPT.some((p) => url.pathname.startsWith(p))) {
         const cookieToken = readCookie(req, "nx_csrf");
         const headerToken = req.headers.get(CSRF_HEADER);
@@ -94,6 +96,7 @@ async function handleApi(req: Request, env: Env): Promise<Response> {
       }
       if (req.method !== "GET" && res.status < 400 && !url.pathname.startsWith("/api/webhooks")) {
         const subject = `${req.method} ${url.pathname}`;
+        clearBootCache();
         await audit(env, user?.id ?? null, "api.mutation", "api", url.pathname, subject);
       }
       return new Response(res.body, { status: res.status, headers });
@@ -107,7 +110,13 @@ async function handleApi(req: Request, env: Env): Promise<Response> {
 }
 
 export default {
-  async scheduled(_event: any, env: Env, ctx: any): Promise<void> {
+  async scheduled(event: any, env: Env, ctx: any): Promise<void> {
+    // A five-minute keep-warm ping so the first click of the day does not pay
+    // a cold Durable Object start. The nightly cron still runs maintenance.
+    if (event?.cron && event.cron !== "0 1 * * *") {
+      ctx.waitUntil(run(env, [{ sql: "SELECT 1 AS warm" }], false).catch(() => undefined));
+      return;
+    }
     ctx.waitUntil(runMaintenance(env).catch(() => undefined));
   },
   async fetch(req: Request, env: Env): Promise<Response> {

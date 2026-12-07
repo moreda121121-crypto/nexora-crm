@@ -3,6 +3,48 @@ import { api, fmtDate, fmtTime, money, num, relTime } from "../api";
 import { useApp } from "../App";
 import { Avatar, Button, Icon, Pill, Spinner } from "../ui";
 
+
+function OverviewSkeleton({ t, name }: { t: (k: string) => string; name: string }) {
+  return (
+    <>
+      <div className="page-head">
+        <div>
+          <h1 className="page-title">{name}</h1>
+          <p className="page-sub">
+            <span className="sk sk-line" style={{ width: 220 }} />
+          </p>
+        </div>
+        <div className="page-actions">
+          <span className="sk sk-btn" />
+          <span className="sk sk-btn" />
+        </div>
+      </div>
+      <div className="kpi-strip">
+        {Array.from({ length: 6 }).map((_, i) => (
+          <div className="kpi" key={i}>
+            <span className="sk sk-icon" />
+            <div style={{ flex: 1 }}>
+              <span className="sk sk-line" style={{ width: "55%" }} />
+              <span className="sk sk-line sk-lg" style={{ width: "80%" }} />
+            </div>
+          </div>
+        ))}
+      </div>
+      <div className="grid-2">
+        <div className="card">
+          <span className="sk sk-line" style={{ width: 140 }} />
+          <span className="sk sk-block" style={{ height: 160, marginTop: 16 }} />
+        </div>
+        <div className="card">
+          <span className="sk sk-line" style={{ width: 120 }} />
+          <span className="sk sk-block" style={{ height: 160, marginTop: 16 }} />
+        </div>
+      </div>
+      <p className="sk-caption">{t("common.loading")}</p>
+    </>
+  );
+}
+
 export default function Overview({ navigate }: { navigate: (p: string) => void }) {
   const { t, locale, currency, boot } = useApp();
   const [data, setData] = useState<any>(null);
@@ -15,7 +57,7 @@ export default function Overview({ navigate }: { navigate: (p: string) => void }
       .finally(() => setLoading(false));
   }, []);
 
-  if (loading || !data) return <Spinner label={t("common.loading")} />;
+  if (loading || !data) return <OverviewSkeleton t={t} name={boot.me.name.split(" ")[0]} />;
 
   const totals = data.totals;
   const hour = new Date().getHours();
@@ -63,7 +105,7 @@ export default function Overview({ navigate }: { navigate: (p: string) => void }
         </div>
       </div>
 
-      <div className="cards" style={{ gridTemplateColumns: "repeat(3, 1fr)" }}>
+      <div className="cards cards-3">
         {kpis.map((k) => (
           <div className="card" key={k.label}>
             <div className="spread" style={{ marginBottom: 10 }}>

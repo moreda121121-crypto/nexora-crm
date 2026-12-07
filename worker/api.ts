@@ -179,6 +179,55 @@ export async function getSettings(env: Env): Promise<Record<string, string>> {
   return map;
 }
 
+
+// ── boot payload: one Durable Object round trip, plus a short isolate cache ──
+// The first screen used to cost one DO wake for /api/auth/state and another for
+// /api/bootstrap, with the bootstrap itself fanning out to six more calls. The
+// session route below answers both questions from a single batched run().
+const BOOT_TTL_MS = 20_000;
+const bootCache = new Map<string, { at: number; data: any }>();
+export function clearBootCache() {
+  bootCache.clear();
+}
+
+export function composeBoot(
+  user: any,
+  settingsRows: { key: string; value: string }[],
+  users: any[],
+  teams: any[],
+  stages: any[],
+  demoRow: any
+) {
+  const settings: Record<string, string> = { ...WS_DEFAULTS };
+  for (const r of settingsRows) settings[r.key] = r.value;
+  let roleMap: Record<string, string[]> = {};
+  try {
+    roleMap = JSON.parse(settings.role_permissions || "{}");
+  } catch {
+    roleMap = {};
+  }
+  return {
+    me: {
+      id: user.id, name: user.name, name_ar: user.name_ar, email: user.email, role: user.role,
+      title: user.title, title_ar: user.title_ar, team_id: user.team_id, manager_id: user.manager_id,
+      quota_monthly: user.quota_monthly, hue: user.hue, phone: user.phone,
+      permissions: roleMap[user.role] ?? [],
+    },
+    users, teams, stages,
+    settings: redactSettings(settings),
+    demo: { seeded: (demoRow?.n ?? 0) > 0 },
+    rolePermissions: roleMap,
+  };
+}
+
+const BOOT_STATEMENTS: Stmt[] = [
+  { sql: "SELECT key, value FROM settings" },
+  { sql: "SELECT id,name,name_ar,email,role,title,title_ar,team_id,manager_id,status,hue,quota_monthly,phone FROM users ORDER BY created_at" },
+  { sql: "SELECT * FROM teams ORDER BY created_at" },
+  { sql: "SELECT * FROM stages ORDER BY position" },
+  { sql: "SELECT COUNT(*) AS n FROM contacts WHERE is_demo = 1" },
+];
+
 // ── routes: auth & workspace ────────────────────────────────────────────────
 export const routes: Route[] = [
   {
@@ -288,24 +337,51 @@ export const routes: Route[] = [
     path: "/api/bootstrap",
     handler: async ({ env, user }) => {
       requireUser({ env, user } as Ctx);
-      const [users, teams, stages, settings, demoRow] = await Promise.all([
-        all(env, "SELECT id,name,name_ar,email,role,title,title_ar,team_id,manager_id,status,hue,quota_monthly,phone FROM users ORDER BY created_at"),
-        all(env, "SELECT * FROM teams ORDER BY created_at"),
-        all(env, "SELECT * FROM stages ORDER BY position"),
-        getSettings(env),
-        one<{ n: number }>(env, "SELECT COUNT(*) AS n FROM contacts WHERE is_demo = 1"),
-      ]);
-      const perms = await permissionsFor(env, user.role);
-      return json({
-        me: {
-          id: user.id, name: user.name, name_ar: user.name_ar, email: user.email, role: user.role,
-          title: user.title, title_ar: user.title_ar, team_id: user.team_id, manager_id: user.manager_id,
-          quota_monthly: user.quota_monthly, hue: user.hue, phone: user.phone, permissions: perms,
-        },
-        users, teams, stages, settings: redactSettings(settings),
-        demo: { seeded: (demoRow?.n ?? 0) > 0 },
-        rolePermissions: JSON.parse(settings.role_permissions || "{}"),
-      });
+      const cached = bootCache.get(user.id);
+      if (cached && Date.now() - cached.at < BOOT_TTL_MS) return json(cached.data);
+      const [settingsRows, users, teams, stages, demoRows] = await run(env, BOOT_STATEMENTS, false);
+      const data = composeBoot(user, (settingsRows ?? []) as any, (users ?? []) as any, (teams ?? []) as any, (stages ?? []) as any, (demoRows ?? [])[0]);
+      bootCache.set(user.id, { at: Date.now(), data });
+      return json(data);
+    },
+  },
+  {
+    method: "GET",
+    path: "/api/session",
+    handler: async ({ env, req }) => {
+      // Everything the first paint needs, in one Durable Object round trip:
+      // is the workspace set up, is this visitor signed in, and if so the boot
+      // payload itself. /api/auth/state + /api/bootstrap used to cost two cold
+      // wakes and seven statements; this costs one wake and seven statements
+      // batched into a single RPC.
+      const token = readCookie(req, SESSION_COOKIE);
+      const results = await run(
+        env,
+        [
+          { sql: "SELECT COUNT(*) AS n FROM users" },
+          {
+            sql: `SELECT u.*, s.expires_at FROM sessions s JOIN users u ON u.id = s.user_id
+                  WHERE s.token = ? AND u.status = 'active'`,
+            params: [token ?? ""],
+          },
+          ...BOOT_STATEMENTS,
+        ],
+        false
+      );
+      const [countRows, userRows, settingsRows, users, teams, stages, demoRows] = results;
+      const csrf = readCsrfCookie(req, CSRF_COOKIE) || randomToken(24);
+      const headers = { "set-cookie": csrfCookie(csrf) };
+      const row = (userRows ?? [])[0] as any;
+      const valid = row && new Date(row.expires_at).getTime() >= Date.now();
+      const needsSetup = !(countRows ?? [])[0] || Number((countRows ?? [])[0].n) === 0;
+      if (!valid) {
+        const settings: Record<string, string> = { ...WS_DEFAULTS };
+        for (const r of ((settingsRows ?? []) as any[])) settings[r.key] = r.value;
+        return json({ needsSetup, signedIn: false, workspaceName: settings.workspace_name }, 200, headers);
+      }
+      const data = composeBoot(row, (settingsRows ?? []) as any, (users ?? []) as any, (teams ?? []) as any, (stages ?? []) as any, (demoRows ?? [])[0]);
+      bootCache.set(row.id, { at: Date.now(), data });
+      return json({ needsSetup: false, signedIn: true, boot: data }, 200, headers);
     },
   },
   {
