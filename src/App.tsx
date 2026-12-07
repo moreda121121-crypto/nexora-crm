@@ -72,6 +72,12 @@ function usePath() {
     return () => window.removeEventListener("popstate", onPop);
   }, []);
   const navigate = useCallback((to: string) => {
+    // Print views render outside the app shell; route to them with a real page
+    // load so their standalone document never has to live inside the SPA tree.
+    if (to.startsWith("/print/")) {
+      window.location.assign(to);
+      return;
+    }
     window.history.pushState({}, "", to);
     setPath(to);
     window.scrollTo({ top: 0 });
