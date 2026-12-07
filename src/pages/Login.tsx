@@ -141,10 +141,7 @@ export default function Login({ mode, onDone }: { mode: "setup" | "login"; onDon
             <div className="auth-hint">
               <div style={{ marginBottom: 6 }}>{t("auth.demoHint")}</div>
               <div>
-                {t("auth.demoOwner")}: <code>admin@nexora.demo</code> · <code>Nexora2026!</code>
-              </div>
-              <div>
-                {t("auth.demoStaff")}: <code>salma.adel@example.com</code> · <code>NexoraDemo1</code>
+                {t("auth.demoVisitor")}: <code>demo@nexora.demo</code> · <code>Demo.Nexora2026</code>
               </div>
             </div>
           ) : null}
