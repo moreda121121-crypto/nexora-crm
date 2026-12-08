@@ -12,6 +12,7 @@ const Tasks = lazy(() => import("./pages/Tasks"));
 const CalendarPage = lazy(() => import("./pages/Calendar"));
 const Invoices = lazy(() => import("./pages/Invoices"));
 const InvoicePrint = lazy(() => import("./pages/InvoicePrint"));
+const LabelPrint = lazy(() => import("./pages/LabelPrint"));
 const Orders = lazy(() => import("./pages/Orders"));
 const Products = lazy(() => import("./pages/Products"));
 const Staff = lazy(() => import("./pages/Staff"));
@@ -454,6 +455,10 @@ function Routes({ path, navigate, boot, can }: { path: string; navigate: (p: str
   if (clean.startsWith("/print/invoice/")) {
     const id = clean.replace("/print/invoice/", "");
     return <InvoicePrint id={id} />;
+  }
+  if (clean.startsWith("/print/label/")) {
+    const id = clean.replace("/print/label/", "");
+    return <LabelPrint id={id} />;
   }
   const parts = clean.split("/").filter(Boolean);
   switch (parts[0]) {

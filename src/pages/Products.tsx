@@ -1,7 +1,8 @@
 import React, { useEffect, useMemo, useState } from "react";
 import { api, money, num } from "../api";
 import { useApp } from "../App";
-import { Button, EmptyState, Field, Icon, Input, Modal, Pill, Spinner, Textarea, useToast } from "../ui";
+import { Button, EmptyState, Field, Icon, Input, Modal, Pill, Select, Spinner, Textarea, useToast } from "../ui";
+import { buildLabelEscPos, printViaSerial, printViaUsb, serialPrintSupported, usbPrintSupported } from "../escpos";
 
 type Photo = string;
 type Form = {
@@ -95,6 +96,10 @@ export default function Products() {
   const [form, setForm] = useState<Form | null>(null);
   const [saving, setSaving] = useState(false);
   const [busyPhoto, setBusyPhoto] = useState(false);
+  const [labelFor, setLabelFor] = useState<any>(null);
+  const [labelCopies, setLabelCopies] = useState("1");
+  const [labelSize, setLabelSize] = useState(() => localStorage.getItem("nx_label_size") || "40x30");
+  const [printing, setPrinting] = useState(false);
   const canEdit = can("manage_products");
 
   const load = async (search = q) => {
@@ -201,6 +206,46 @@ export default function Products() {
       await load();
     } catch (e: any) {
       toast.push(e.status === 403 ? t("error.forbidden") : t("error.generic"), "error");
+    }
+  };
+
+  const [labelW, labelH] = labelSize.split("x").map(Number);
+
+  const openLabel = (product: any) => {
+    setLabelFor(product);
+    setLabelCopies("1");
+  };
+
+  const printInBrowser = () => {
+    if (!labelFor) return;
+    localStorage.setItem("nx_label_size", labelSize);
+    const copies = Math.max(1, Math.min(20, Number(labelCopies) || 1));
+    window.open(`/print/label/${labelFor.id}?w=${labelW}&h=${labelH}&copies=${copies}&auto=1`, "_blank", "width=560,height=460");
+    setLabelFor(null);
+  };
+
+  const printDirect = async () => {
+    if (!labelFor) return;
+    setPrinting(true);
+    try {
+      const bytes = buildLabelEscPos({
+        code: labelFor.code,
+        name: label(labelFor),
+        price: String(Math.round(Number(labelFor.price) || 0)),
+        currency: labelFor.currency || currency,
+        sizes: (labelFor.sizes || []).join(" "),
+        copies: Math.max(1, Math.min(20, Number(labelCopies) || 1)),
+      });
+      if (usbPrintSupported()) await printViaUsb(bytes);
+      else if (serialPrintSupported()) await printViaSerial(bytes);
+      else throw new Error("no_transport");
+      toast.push(t("label.sent"));
+      setLabelFor(null);
+    } catch (e: any) {
+      const message = String(e?.message || "");
+      toast.push(message === "no_transport" ? t("label.noTransport") : message === "no_printer_interface" ? t("label.noPrinter") : t("label.usbFailed"), "error");
+    } finally {
+      setPrinting(false);
     }
   };
 
@@ -334,6 +379,9 @@ export default function Products() {
                     </td>
                     <td style={{ textAlign: "end" }}>
                       <div className="row" style={{ gap: 6, justifyContent: "flex-end" }}>
+                        <button className="icon-btn" aria-label={t("products.printLabel")} onClick={() => openLabel(p)}>
+                          <Icon name="printer" size={15} />
+                        </button>
                         {canEdit ? (
                           <button className="icon-btn" aria-label={t("products.edit")} onClick={() => setForm(toForm(p))}>
                             <Icon name="edit" size={15} />
@@ -445,6 +493,45 @@ export default function Products() {
             </Field>
           </div>
         ) : null}
+      </Modal>
+
+      <Modal
+        open={!!labelFor}
+        onClose={() => setLabelFor(null)}
+        title={t("label.title")}
+        subtitle={labelFor ? `${labelFor.code} · ${label(labelFor)}` : ""}
+        width={480}
+        footer={
+          <>
+            <Button onClick={() => setLabelFor(null)}>{t("common.cancel")}</Button>
+            {usbPrintSupported() || serialPrintSupported() ? (
+              <Button icon="printer" loading={printing} onClick={printDirect}>
+                {t("label.direct")}
+              </Button>
+            ) : null}
+            <Button variant="primary" icon="printer" onClick={printInBrowser}>
+              {t("label.print")}
+            </Button>
+          </>
+        }
+      >
+        <div className="form-grid">
+          <Field label={t("label.size")} hint={t("label.sizeHint")}>
+            <Select
+              value={labelSize}
+              onChange={(e) => setLabelSize(e.target.value)}
+              options={[
+                { value: "40x30", label: "40 × 30 mm — 58 mm printer" },
+                { value: "50x30", label: "50 × 30 mm — 58 mm printer" },
+                { value: "70x40", label: "70 × 40 mm — 80 mm printer" },
+              ]}
+            />
+          </Field>
+          <Field label={t("label.copiesLabel")}>
+            <Input type="number" min="1" max="20" value={labelCopies} onChange={(e) => setLabelCopies(e.target.value)} />
+          </Field>
+          <div className="span-2 small muted">{t("label.hint")}</div>
+        </div>
       </Modal>
     </>
   );
