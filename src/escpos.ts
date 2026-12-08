@@ -48,7 +48,8 @@ export function buildLabelEscPos(label: LabelData): Uint8Array {
       text(label.sizes);
       push(0x0a);
     }
-    push(0x0a, 0x0a, 0x0a); // feed to the gap
+    push(0x0a, 0x0a, 0x0a); // feed clear of the content
+    push(0x1d, 0x56, 0x42, 0x00); // GS V 66 0: feed to the cutter and cut
   }
   return new Uint8Array(chunks.flat());
 }
