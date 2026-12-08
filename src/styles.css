@@ -829,3 +829,10 @@ html[dir="rtl"] @keyframes slideIn { from { transform: translateX(-24px); opacit
 .chip.on { border-color: var(--purple, #6D3BF5); box-shadow: inset 0 0 0 1px var(--purple, #6D3BF5); }
 .product-photo { aspect-ratio: 4 / 5; overflow: hidden; background: var(--soft, #F4F2F8); }
 .product-photo img { width: 100%; height: 100%; object-fit: cover; display: block; }
+
+/* ── invoice line items: inventory pick or typed by hand ──────────────────── */
+.item-row.inv-item { grid-template-columns: 172px minmax(0, 1fr) 64px 92px 96px 32px; }
+@media (max-width: 760px) {
+  .item-row.inv-item { grid-template-columns: 1fr 1fr; }
+  .item-row.inv-item .amt { text-align: start; }
+}

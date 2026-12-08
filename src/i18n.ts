@@ -391,6 +391,9 @@ const en = {
     sendEmail: "Send by email",
     emailSent: "Invoice emailed",
     emailOff: "Email sending is off. Connect a provider in Settings → Connections.",
+    typedLine: "Typed by hand",
+    fromStock: "From stock",
+    stockNote: "Lines you type by hand never move inventory. A line picked from the stock moves it when the invoice is sent or paid, and comes back if you void the invoice.",
   },
   orders: {
     title: "Orders",
@@ -1152,6 +1155,9 @@ const ar: Dict = {
     sendEmail: "إرسال بالبريد",
     emailSent: "تم إرسال الفاتورة",
     emailOff: "إرسال البريد متوقف. وصّل مزوّد من الإعدادات ← الاتصالات.",
+    typedLine: "بند مكتوب بإيدك",
+    fromStock: "من المخزن",
+    stockNote: "البنود اللي بتكتبها بإيدك مش بتخصم من المخزن. البند اللي بتختاره من المخزن بيخصم منه لما الفاتورة تبقى مرسلة أو مدفوعة، وبيرجع للمخزن لو ألغيت الفاتورة.",
   },
   orders: {
     title: "الطلبات",

@@ -230,6 +230,7 @@ const SCHEMA_V2 = [
     notes TEXT,
     public_token TEXT,
     public_token_expires_at TEXT,
+    stock_moved_at TEXT,
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL,
     deleted_at TEXT,
@@ -243,7 +244,8 @@ const SCHEMA_V2 = [
     description_ar TEXT,
     qty REAL DEFAULT 1,
     unit_price REAL DEFAULT 0,
-    position INTEGER DEFAULT 0
+    position INTEGER DEFAULT 0,
+    product_id TEXT
   )`,
   `CREATE TABLE IF NOT EXISTS orders (
     id TEXT PRIMARY KEY,
@@ -417,7 +419,7 @@ const SCHEMA_V2 = [
   `CREATE INDEX IF NOT EXISTS idx_users_token ON users(ics_token)`,
 ];
 
-const LATEST_VERSION = 6;
+const LATEST_VERSION = 7;
 
 // ── legacy tables (databases created before schema v2) ─────────────────────
 export const LEGACY_COLUMNS: Record<string, string[]> = {
@@ -432,7 +434,7 @@ export const LEGACY_COLUMNS: Record<string, string[]> = {
   tasks: ["id","title","notes","due_date","priority","status","contact_id","deal_id","assignee_id","created_by","created_at","completed_at","is_demo"],
   events: ["id","title","type","start_at","end_at","location","contact_id","owner_id","notes","created_at","is_demo"],
   invoices: ["id","number","contact_id","deal_id","issue_date","due_date","currency","status","tax_rate","discount","notes","public_token","created_at","updated_at","is_demo"],
-  invoice_items: ["id","invoice_id","description","description_ar","qty","unit_price","position"],
+  invoice_items: ["id","invoice_id","description","description_ar","qty","unit_price","position","product_id"],
   orders: ["id","number","contact_id","customer_name","customer_email","customer_phone","address","city","channel","total","currency","status","items_json","note","source","created_at","is_demo"],
   sessions: ["token","user_id","created_at","expires_at"],
 };
@@ -476,6 +478,15 @@ const rebuild = (table: string, definition: string) => {
 };
 
 export const MIGRATIONS: Migration[] = [
+  {
+    version: 7,
+    name: "invoice_line_products",
+    statements: [
+      "ALTER TABLE invoice_items ADD COLUMN product_id TEXT",
+      "ALTER TABLE invoices ADD COLUMN stock_moved_at TEXT",
+      "CREATE INDEX IF NOT EXISTS idx_invoice_items_product ON invoice_items(product_id)",
+    ],
+  },
   {
     version: 6,
     name: "inventory_products",

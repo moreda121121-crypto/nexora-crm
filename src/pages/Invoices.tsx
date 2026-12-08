@@ -18,6 +18,7 @@ export default function Invoices({ id }: { id?: string }) {
   const [shareBusy, setShareBusy] = useState(false);
   const [sendBusy, setSendBusy] = useState(false);
   const [contacts, setContacts] = useState<any[]>([]);
+  const [products, setProducts] = useState<any[]>([]);
   const [form, setForm] = useState<any>({
     currency: currency,
     tax_rate: 14,
@@ -48,10 +49,11 @@ export default function Invoices({ id }: { id?: string }) {
 
   useEffect(() => {
     api.get<any>("/api/contacts?pageSize=50").then((r) => setContacts(r.rows)).catch(() => {});
+    api.get<any>("/api/products").then((r) => setProducts(r.rows || [])).catch(() => {});
   }, []);
 
   const create = async () => {
-    const items = (form.items as any[]).filter((i) => i.description.trim());
+    const items = (form.items as any[]).filter((i) => String(i.description || "").trim());
     if (!items.length) return toast.push(t("invoices.lineItems"), "error");
     try {
       const res = await api.post<{ id: string; number: string }>("/api/invoices", { ...form, items });
@@ -243,7 +245,10 @@ export default function Invoices({ id }: { id?: string }) {
             <tbody>
               {items.map((it: any) => (
                 <tr key={it.id}>
-                  <td>{locale === "ar" && it.description_ar ? it.description_ar : it.description}</td>
+                  <td>
+                    {locale === "ar" && it.description_ar ? it.description_ar : it.description}
+                    {it.product_id ? <span className="small muted"> · {t("invoices.fromStock")}</span> : null}
+                  </td>
                   <td className="num">{it.qty}</td>
                   <td className="num">{money(it.unit_price, invoice.currency, locale)}</td>
                   <td className="num">{money(it.qty * it.unit_price, invoice.currency, locale)}</td>
@@ -394,7 +399,32 @@ export default function Invoices({ id }: { id?: string }) {
           <div className="inv-label">{t("invoices.lineItems")}</div>
           <div className="items-editor">
             {(form.items as any[]).map((item, idx) => (
-              <div className="item-row" key={idx}>
+              <div className="item-row inv-item" key={idx}>
+                <Select
+                  value={item.product_id || ""}
+                  onChange={(e) => {
+                    const productId = e.target.value;
+                    const product = products.find((p: any) => p.id === productId);
+                    const items = [...form.items];
+                    items[idx] = product
+                      ? {
+                          ...item,
+                          product_id: product.id,
+                          description: locale === "ar" && product.name_ar ? product.name_ar : product.name,
+                          description_ar: product.name_ar || "",
+                          unit_price: Number(product.price || 0),
+                        }
+                      : { ...item, product_id: "", description_ar: "" };
+                    setForm({ ...form, items });
+                  }}
+                  options={[
+                    { value: "", label: t("invoices.typedLine") },
+                    ...products.map((p: any) => ({
+                      value: p.id,
+                      label: `${p.code} · ${locale === "ar" && p.name_ar ? p.name_ar : p.name}${Number(p.stock) > 0 ? ` (${p.stock})` : ""}`,
+                    })),
+                  ]}
+                />
                 <Input
                   value={item.description}
                   placeholder={t("invoices.description")}
@@ -438,10 +468,11 @@ export default function Invoices({ id }: { id?: string }) {
             variant="ghost"
             icon="plus"
             style={{ marginTop: 8 }}
-            onClick={() => setForm({ ...form, items: [...form.items, { description: "", qty: 1, unit_price: 0 }] })}
+            onClick={() => setForm({ ...form, items: [...form.items, { description: "", qty: 1, unit_price: 0, product_id: "" }] })}
           >
             {t("invoices.addItem")}
           </Button>
+          <p className="small muted" style={{ marginTop: 8 }}>{t("invoices.stockNote")}</p>
         </div>
 
         <div className="form-grid">
