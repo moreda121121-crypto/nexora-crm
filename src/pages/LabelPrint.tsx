@@ -75,11 +75,11 @@ export default function LabelPrint({ id }: { id: string }) {
       border: 1px solid #ddd;
     }
     .label:last-child { page-break-after: auto; break-after: auto; }
-    .label-name { font-size: 2.6mm; font-weight: 700; line-height: 1.15; max-height: 5.6mm; overflow: hidden; }
+    .label-name { font-size: 2.8mm; font-weight: 700; line-height: 1.15; max-height: 5.6mm; overflow: hidden; }
     .label-name span { display: block; font-size: 2.2mm; font-weight: 500; }
-    .label-barcode { width: 100%; display: flex; justify-content: center; }
-    .label-barcode svg { width: 100%; height: auto; max-height: ${Math.max(8, height - 12)}mm; }
-    .label-foot { display: flex; align-items: baseline; gap: 2mm; font-size: 3.2mm; font-weight: 700; }
+    .label-barcode { width: 100%; display: flex; justify-content: center; direction: ltr; }
+    .label-barcode svg { width: 100%; height: auto; max-height: ${Math.max(7, Math.round(height * 0.42))}mm; }
+    .label-foot { display: flex; align-items: baseline; gap: 2mm; font-size: 3.6mm; font-weight: 800; letter-spacing: -0.01em; }
     .label-sizes { font-size: 2mm; letter-spacing: 0.04em; text-transform: uppercase; }
   `;
 
