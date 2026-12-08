@@ -521,10 +521,10 @@ export default function Products() {
               value={labelSize}
               onChange={(e) => setLabelSize(e.target.value)}
               options={[
-                { value: "80x50", label: "80 × 50 mm — 80 mm printer (XP-80)" },
-                { value: "70x40", label: "70 × 40 mm — 80 mm printer" },
-                { value: "40x30", label: "40 × 30 mm — 58 mm printer" },
-                { value: "50x30", label: "50 × 30 mm" },
+                { value: "80x50", label: t("label.size80x50") },
+                { value: "70x40", label: t("label.size70x40") },
+                { value: "40x30", label: t("label.size40x30") },
+                { value: "50x30", label: t("label.size50x30") },
               ]}
             />
           </Field>
