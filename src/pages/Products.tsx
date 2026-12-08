@@ -519,7 +519,10 @@ export default function Products() {
           <Field label={t("label.size")} hint={t("label.sizeHint")}>
             <Select
               value={labelSize}
-              onChange={(e) => setLabelSize(e.target.value)}
+              onChange={(e) => {
+                setLabelSize(e.target.value);
+                localStorage.setItem("nx_label_size_v2", e.target.value);
+              }}
               options={[
                 { value: "80x50", label: t("label.size80x50") },
                 { value: "70x40", label: t("label.size70x40") },
