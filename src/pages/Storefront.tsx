@@ -3,12 +3,27 @@ import { money } from "../api";
 import { translate, type Locale } from "../i18n";
 import { Icon, Logo } from "../ui";
 
-type Product = { id: string; name: string; name_ar?: string; price: number; desc?: string; desc_ar?: string };
+type Colour = { name: string; name_ar?: string; hex?: string };
+type Product = {
+  id: string;
+  code?: string;
+  name: string;
+  name_ar?: string;
+  price: number;
+  desc?: string;
+  desc_ar?: string;
+  stock?: number;
+  sizes?: string[];
+  colours?: Colour[];
+  photos?: string[];
+};
+type CartLine = { key: string; product: Product; qty: number; size?: string; colour?: string };
 
 export default function Storefront({ locale, setLocale }: { locale: Locale; setLocale: (l: Locale) => void }) {
   const t = (k: string) => translate(locale, k);
   const [config, setConfig] = useState<any>(null);
-  const [cart, setCart] = useState<{ product: Product; qty: number }[]>([]);
+  const [cart, setCart] = useState<CartLine[]>([]);
+  const [picks, setPicks] = useState<Record<string, { size?: string; colour?: string }>>({});
   const [cartOpen, setCartOpen] = useState(false);
   const [form, setForm] = useState({ name: "", email: "", phone: "", address: "", city: "", note: "" });
   const [busy, setBusy] = useState(false);
@@ -32,10 +47,14 @@ export default function Storefront({ locale, setLocale }: { locale: Locale; setL
   const total = useMemo(() => cart.reduce((s, l) => s + l.product.price * l.qty, 0), [cart]);
 
   const add = (p: Product) => {
+    const pick = picks[p.id] || {};
+    const size = p.sizes?.length ? pick.size || p.sizes[0] : undefined;
+    const colour = p.colours?.length ? pick.colour || p.colours[0]?.name : undefined;
+    const key = `${p.id}|${size || ""}|${colour || ""}`;
     setCart((prev) => {
-      const found = prev.find((l) => l.product.id === p.id);
-      if (found) return prev.map((l) => (l.product.id === p.id ? { ...l, qty: l.qty + 1 } : l));
-      return [...prev, { product: p, qty: 1 }];
+      const found = prev.find((l) => l.key === key);
+      if (found) return prev.map((l) => (l.key === key ? { ...l, qty: l.qty + 1 } : l));
+      return [...prev, { key, product: p, qty: 1, size, colour }];
     });
     setCartOpen(true);
   };
@@ -53,7 +72,10 @@ export default function Storefront({ locale, setLocale }: { locale: Locale; setL
         headers: { "content-type": "application/json", "x-nexora-key": config?.public_key || "" },
         body: JSON.stringify({
           customer: { name: form.name, email: form.email, phone: form.phone, address: form.address, city: form.city },
-          items: cart.map((l) => ({ name: l.product.name, qty: l.qty, price: l.product.price })),
+          items: cart.map((l) => ({
+            product_id: l.product.id, code: l.product.code, name: l.product.name,
+            qty: l.qty, price: l.product.price, size: l.size, colour: l.colour,
+          })),
           note: form.note,
           currency: config?.currency || "EGP",
           channel: "storefront",
@@ -138,25 +160,69 @@ export default function Storefront({ locale, setLocale }: { locale: Locale; setL
         {products.length === 0 ? (
           <div className="store-empty">{t("storefront.empty")}</div>
         ) : null}
-        {products.map((p, i) => (
-          <div className="product" key={p.id}>
-            <div className="product-art">
-              <span className="pa-index">{String(i + 1).padStart(2, "0")}</span>
-              <span className="pa-name">{locale === "ar" && p.name_ar ? p.name_ar : p.name}</span>
-              <span className="pa-rule" style={{ background: accent }} />
-            </div>
-            <div className="product-body">
-              <h3>{locale === "ar" && p.name_ar ? p.name_ar : p.name}</h3>
-              <p>{locale === "ar" && p.desc_ar ? p.desc_ar : p.desc}</p>
-              <div className="spread" style={{ marginTop: 8 }}>
-                <span className="product-price">{money(p.price, config?.currency || "EGP", locale)}</span>
-                <button className="btn btn-primary btn-sm" onClick={() => add(p)}>
-                  {t("storefront.addToCart")}
-                </button>
+        {products.map((p, i) => {
+          const photo = p.photos?.[0];
+          const pick = picks[p.id] || {};
+          return (
+            <div className="product" key={p.id}>
+              {photo ? (
+                <div className="product-photo">
+                  <img src={photo} alt={locale === "ar" && p.name_ar ? p.name_ar : p.name} loading="lazy" />
+                </div>
+              ) : (
+                <div className="product-art">
+                  <span className="pa-index">{String(i + 1).padStart(2, "0")}</span>
+                  <span className="pa-name">{locale === "ar" && p.name_ar ? p.name_ar : p.name}</span>
+                  <span className="pa-rule" style={{ background: accent }} />
+                </div>
+              )}
+              <div className="product-body">
+                <h3>{locale === "ar" && p.name_ar ? p.name_ar : p.name}</h3>
+                <p>{locale === "ar" && p.desc_ar ? p.desc_ar : p.desc}</p>
+                {p.sizes?.length ? (
+                  <div className="pick-row">
+                    <span className="pick-label">{t("storefront.size")}</span>
+                    {p.sizes.map((s) => (
+                      <button
+                        key={s}
+                        className={`chip ${pick.size === s ? "on" : ""}`}
+                        onClick={() => setPicks({ ...picks, [p.id]: { ...pick, size: s } })}
+                      >
+                        {s}
+                      </button>
+                    ))}
+                  </div>
+                ) : null}
+                {p.colours?.length ? (
+                  <div className="pick-row">
+                    <span className="pick-label">{t("storefront.colour")}</span>
+                    {p.colours.map((c) => (
+                      <button
+                        key={c.name}
+                        className={`chip ${pick.colour === c.name ? "on" : ""}`}
+                        onClick={() => setPicks({ ...picks, [p.id]: { ...pick, colour: c.name } })}
+                      >
+                        <span className="swatch" style={{ background: c.hex || "#888" }} />
+                        {locale === "ar" && c.name_ar ? c.name_ar : c.name}
+                      </button>
+                    ))}
+                  </div>
+                ) : null}
+                <div className="spread" style={{ marginTop: 8 }}>
+                  <span className="product-price">{money(p.price, config?.currency || "EGP", locale)}</span>
+                  <button className="btn btn-primary btn-sm" onClick={() => add(p)}>
+                    {t("storefront.addToCart")}
+                  </button>
+                </div>
+                {typeof p.stock === "number" && p.stock <= 3 ? (
+                  <div className="small muted" style={{ marginTop: 6 }}>
+                    {p.stock > 0 ? `${t("storefront.onlyLeft")} ${p.stock}` : t("storefront.outOfStock")}
+                  </div>
+                ) : null}
               </div>
             </div>
-          </div>
-        ))}
+          );
+        })}
       </div>
 
       <div className="store-foot">
@@ -200,9 +266,12 @@ export default function Storefront({ locale, setLocale }: { locale: Locale; setL
             <>
               <div className="cart-body">
                 {cart.map((l) => (
-                  <div className="cart-line" key={l.product.id}>
+                  <div className="cart-line" key={l.key}>
                     <div style={{ flex: 1 }}>
                       <div style={{ fontWeight: 600 }}>{locale === "ar" && l.product.name_ar ? l.product.name_ar : l.product.name}</div>
+                      {l.size || l.colour ? (
+                        <div className="small muted">{[l.size, l.colour].filter(Boolean).join(" / ")}</div>
+                      ) : null}
                       <div className="qty">
                         {l.qty} × {money(l.product.price, config?.currency || "EGP", locale)}
                       </div>
@@ -210,7 +279,7 @@ export default function Storefront({ locale, setLocale }: { locale: Locale; setL
                     <span style={{ fontWeight: 600 }}>{money(l.product.price * l.qty, config?.currency || "EGP", locale)}</span>
                     <button
                       className="icon-btn"
-                      onClick={() => setCart((prev) => prev.filter((x) => x.product.id !== l.product.id))}
+                      onClick={() => setCart((prev) => prev.filter((x) => x.key !== l.key))}
                       aria-label={t("storefront.remove")}
                     >
                       <Icon name="trash" size={14} />

@@ -230,7 +230,10 @@ fetch("${endpoint}", {
                 <tbody>
                   {JSON.parse(detail.items_json || "[]").map((it: any, i: number) => (
                     <tr key={i}>
-                      <td>{it.name}</td>
+                      <td>
+                        {it.name}
+                        {it.variant ? <span className="small muted"> · {it.variant}</span> : null}
+                      </td>
                       <td className="num">× {it.qty}</td>
                       <td className="num">{money(Number(it.price) * Number(it.qty), detail.currency, locale)}</td>
                     </tr>

@@ -271,7 +271,34 @@ const SCHEMA_V2 = [
     description TEXT NOT NULL,
     qty REAL DEFAULT 1,
     unit_price REAL DEFAULT 0,
-    position INTEGER DEFAULT 0
+    position INTEGER DEFAULT 0,
+    product_id TEXT,
+    variant TEXT
+  )`,
+  // ── inventory: products carry their own code, stock and photos ──
+  `CREATE TABLE IF NOT EXISTS products (
+    id TEXT PRIMARY KEY,
+    code TEXT NOT NULL UNIQUE,
+    name TEXT NOT NULL,
+    name_ar TEXT,
+    category TEXT,
+    description TEXT,
+    description_ar TEXT,
+    price REAL NOT NULL DEFAULT 0,
+    cost REAL NOT NULL DEFAULT 0,
+    currency TEXT DEFAULT 'EGP',
+    stock INTEGER NOT NULL DEFAULT 0,
+    low_stock INTEGER NOT NULL DEFAULT 3,
+    sizes TEXT DEFAULT '[]',
+    colours TEXT DEFAULT '[]',
+    photos TEXT DEFAULT '[]',
+    active INTEGER NOT NULL DEFAULT 1,
+    notes TEXT,
+    created_at TEXT NOT NULL,
+    updated_at TEXT,
+    deleted_at TEXT,
+    deleted_by TEXT,
+    is_demo INTEGER DEFAULT 0
   )`,
   `CREATE TABLE IF NOT EXISTS attachments (
     id TEXT PRIMARY KEY,
@@ -378,6 +405,9 @@ const SCHEMA_V2 = [
   `CREATE INDEX IF NOT EXISTS idx_orders_created ON orders(created_at DESC)`,
   `CREATE INDEX IF NOT EXISTS idx_orders_contact ON orders(contact_id)`,
   `CREATE INDEX IF NOT EXISTS idx_order_items_order ON order_items(order_id, position)`,
+  `CREATE INDEX IF NOT EXISTS idx_products_active ON products(active, created_at DESC)`,
+  `CREATE INDEX IF NOT EXISTS idx_products_code ON products(code)`,
+  `CREATE INDEX IF NOT EXISTS idx_products_deleted ON products(deleted_at)`,
   `CREATE INDEX IF NOT EXISTS idx_attachments_entity ON attachments(entity_type, entity_id)`,
   `CREATE INDEX IF NOT EXISTS idx_notifications_user ON notifications(user_id, read, created_at DESC)`,
   `CREATE INDEX IF NOT EXISTS idx_audit_created ON audit(created_at DESC)`,
@@ -387,7 +417,7 @@ const SCHEMA_V2 = [
   `CREATE INDEX IF NOT EXISTS idx_users_token ON users(ics_token)`,
 ];
 
-const LATEST_VERSION = 5;
+const LATEST_VERSION = 6;
 
 // ── legacy tables (databases created before schema v2) ─────────────────────
 export const LEGACY_COLUMNS: Record<string, string[]> = {
@@ -420,12 +450,13 @@ export const DEFAULT_ROLE_PERMISSIONS: Record<string, string[]> = {
   owner: [
     "view_all", "edit_records", "delete_records", "manage_staff", "manage_settings",
     "manage_finance", "view_finance", "assign_records", "restore_records", "hard_delete",
+    "manage_products",
   ],
   admin: [
     "view_all", "edit_records", "delete_records", "manage_staff", "manage_finance",
-    "view_finance", "assign_records", "restore_records",
+    "view_finance", "assign_records", "restore_records", "manage_products",
   ],
-  manager: ["view_all", "edit_records", "assign_records", "view_finance", "delete_records", "restore_records"],
+  manager: ["view_all", "edit_records", "assign_records", "view_finance", "delete_records", "restore_records", "manage_products"],
   agent: ["edit_records"],
   viewer: [],
 };
@@ -445,6 +476,41 @@ const rebuild = (table: string, definition: string) => {
 };
 
 export const MIGRATIONS: Migration[] = [
+  {
+    version: 6,
+    name: "inventory_products",
+    statements: [
+      `CREATE TABLE IF NOT EXISTS products (
+        id TEXT PRIMARY KEY,
+        code TEXT NOT NULL UNIQUE,
+        name TEXT NOT NULL,
+        name_ar TEXT,
+        category TEXT,
+        description TEXT,
+        description_ar TEXT,
+        price REAL NOT NULL DEFAULT 0,
+        cost REAL NOT NULL DEFAULT 0,
+        currency TEXT DEFAULT 'EGP',
+        stock INTEGER NOT NULL DEFAULT 0,
+        low_stock INTEGER NOT NULL DEFAULT 3,
+        sizes TEXT DEFAULT '[]',
+        colours TEXT DEFAULT '[]',
+        photos TEXT DEFAULT '[]',
+        active INTEGER NOT NULL DEFAULT 1,
+        notes TEXT,
+        created_at TEXT NOT NULL,
+        updated_at TEXT,
+        deleted_at TEXT,
+        deleted_by TEXT,
+        is_demo INTEGER DEFAULT 0
+      )`,
+      "CREATE INDEX IF NOT EXISTS idx_products_active ON products(active, created_at DESC)",
+      "CREATE INDEX IF NOT EXISTS idx_products_code ON products(code)",
+      "CREATE INDEX IF NOT EXISTS idx_products_deleted ON products(deleted_at)",
+      "ALTER TABLE order_items ADD COLUMN product_id TEXT",
+      "ALTER TABLE order_items ADD COLUMN variant TEXT",
+    ],
+  },
   {
     version: 5,
     name: "scheduled_backups",
@@ -592,6 +658,9 @@ export const MIGRATIONS: Migration[] = [
       `CREATE INDEX IF NOT EXISTS idx_invoice_items_invoice ON invoice_items(invoice_id, position)`,
       `CREATE INDEX IF NOT EXISTS idx_orders_status ON orders(status, created_at DESC)`,
       `CREATE INDEX IF NOT EXISTS idx_order_items_order ON order_items(order_id, position)`,
+  `CREATE INDEX IF NOT EXISTS idx_products_active ON products(active, created_at DESC)`,
+  `CREATE INDEX IF NOT EXISTS idx_products_code ON products(code)`,
+  `CREATE INDEX IF NOT EXISTS idx_products_deleted ON products(deleted_at)`,
       `CREATE INDEX IF NOT EXISTS idx_notifications_user ON notifications(user_id, read, created_at DESC)`,
       `CREATE INDEX IF NOT EXISTS idx_audit_created ON audit(created_at DESC)`,
       `CREATE INDEX IF NOT EXISTS idx_sessions_user ON sessions(user_id)`,

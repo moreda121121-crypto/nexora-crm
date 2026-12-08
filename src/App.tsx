@@ -13,6 +13,7 @@ const CalendarPage = lazy(() => import("./pages/Calendar"));
 const Invoices = lazy(() => import("./pages/Invoices"));
 const InvoicePrint = lazy(() => import("./pages/InvoicePrint"));
 const Orders = lazy(() => import("./pages/Orders"));
+const Products = lazy(() => import("./pages/Products"));
 const Staff = lazy(() => import("./pages/Staff"));
 const Profile = lazy(() => import("./pages/Profile"));
 const Settings = lazy(() => import("./pages/Settings"));
@@ -60,6 +61,7 @@ const NAV: { key: string; path: string; icon: string }[] = [
   { key: "calendar", path: "/calendar", icon: "calendar" },
   { key: "invoices", path: "/invoices", icon: "invoices" },
   { key: "orders", path: "/orders", icon: "orders" },
+  { key: "products", path: "/products", icon: "store" },
   { key: "staff", path: "/staff", icon: "staff" },
   { key: "trash", path: "/trash", icon: "trash" },
 ];
@@ -471,6 +473,8 @@ function Routes({ path, navigate, boot, can }: { path: string; navigate: (p: str
       return <Invoices id={parts[1]} />;
     case "orders":
       return <Orders />;
+    case "products":
+      return <Products />;
     case "staff":
       return <Staff />;
     case "profile":

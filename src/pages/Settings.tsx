@@ -6,7 +6,7 @@ import Connections from "../Connections";
 import Security from "../Security";
 
 export default function Settings() {
-  const { t, locale, setLocale, boot, can, refresh } = useApp();
+  const { t, locale, setLocale, boot, can, refresh, navigate } = useApp();
   const toast = useToast();
   const [settings, setSettings] = useState<any>(null);
   const [loading, setLoading] = useState(true);
@@ -16,7 +16,6 @@ export default function Settings() {
   const [snapshots, setSnapshots] = useState<any>(null);
   const [retention, setRetention] = useState("180");
   const [restoreBusy, setRestoreBusy] = useState(false);
-  const [products, setProducts] = useState("");
   const [integrations, setIntegrations] = useState<any>(null);
   const [auditRows, setAuditRows] = useState<any[]>([]);
 
@@ -27,8 +26,6 @@ export default function Settings() {
       setSettings(res.settings);
       api.get<any>("/api/integrations").then(setIntegrations).catch(() => {});
       api.get<any>("/api/audit?limit=40").then((a) => setAuditRows(a.rows || [])).catch(() => {});
-      const list = JSON.parse(res.settings.storefront_products || "[]");
-      setProducts(list.map((p: any) => `${p.name} | ${p.price} | ${p.desc || ""}`).join("\n"));
     } finally {
       setLoading(false);
     }
@@ -53,15 +50,7 @@ export default function Settings() {
   const save = async () => {
     setSaving(true);
     try {
-      const parsed = products
-        .split("\n")
-        .map((line) => line.trim())
-        .filter(Boolean)
-        .map((line, i) => {
-          const [name, price, desc] = line.split("|").map((s) => s.trim());
-          return { id: `p${i + 1}`, name, price: Number(price || 0), desc: desc || "" };
-        });
-      await api.patch("/api/settings", { ...settings, storefront_products: JSON.stringify(parsed) });
+      await api.patch("/api/settings", { ...settings });
       // A language chosen here should take effect in this session, not only for the next visitor.
       if (settings.default_locale && settings.default_locale !== locale) setLocale(settings.default_locale as "ar" | "en");
       toast.push(t("settings.saved"));
@@ -334,13 +323,13 @@ export default function Settings() {
             <Field label={t("settings.storefrontWhatsapp")}>
               <Input value={settings.storefront_whatsapp || ""} disabled={!editable} onChange={(e) => setSettings({ ...settings, storefront_whatsapp: e.target.value })} />
             </Field>
-            <Field label={t("settings.storefrontProducts")} className="span-2">
-              <Textarea
-                value={products}
-                disabled={!editable}
-                onChange={(e) => setProducts(e.target.value)}
-                style={{ minHeight: 96, fontFamily: "ui-monospace, monospace", fontSize: 11.5 }}
-              />
+            <Field label={t("settings.storefrontProducts")} hint={t("settings.storefrontProductsHint")} className="span-2">
+              <div className="row" style={{ gap: 8 }}>
+                <Button size="sm" icon="store" onClick={() => navigate("/products")}>
+                  {t("products.openInventory")}
+                </Button>
+                <span className="small muted">{t("settings.storefrontProductsNote")}</span>
+              </div>
             </Field>
           </div>
         </div>

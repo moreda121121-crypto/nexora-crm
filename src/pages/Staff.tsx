@@ -4,7 +4,7 @@ import { useApp } from "../App";
 import { Avatar, Button, EmptyState, Field, Icon, Input, Modal, Pill, Segmented, Select, Spinner, useToast } from "../ui";
 
 const ROLE_TONE: Record<string, string> = { owner: "purple", admin: "purple", manager: "warn", agent: "soft", viewer: "neutral" };
-const PERMS = ["view_all", "edit_records", "delete_records", "assign_records", "view_finance", "manage_finance", "manage_staff", "manage_settings"];
+const PERMS = ["view_all", "edit_records", "delete_records", "assign_records", "view_finance", "manage_finance", "manage_staff", "manage_settings", "manage_products"];
 
 export default function Staff() {
   const { t, locale, currency, boot, can, refresh } = useApp();

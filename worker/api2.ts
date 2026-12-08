@@ -599,7 +599,7 @@ export const routes2: Route[] = [
       let clause = "o.deleted_at IS NULL";
       if (status) { clause = "o.status = ? AND o.deleted_at IS NULL"; params.push(status); }
       const rows = await all(env, `SELECT o.*, c.name AS contact_name,
-          (SELECT COALESCE(json_group_array(json_object('name', oi.description, 'qty', oi.qty, 'price', oi.unit_price)), json('[]'))
+          (SELECT COALESCE(json_group_array(json_object('name', oi.description, 'qty', oi.qty, 'price', oi.unit_price, 'variant', oi.variant)), json('[]'))
              FROM order_items oi WHERE oi.order_id = o.id) AS items_json
         FROM orders o
         LEFT JOIN contacts c ON c.id = o.contact_id WHERE ${clause} ORDER BY o.created_at DESC LIMIT 200`, params);
@@ -655,13 +655,39 @@ export const routes2: Route[] = [
         publicKey = `nxpk_${crypto.randomUUID().replace(/-/g, "")}`;
         await exec(env, "INSERT OR REPLACE INTO settings (key, value) VALUES ('storefront_public_key', ?)", [publicKey]);
       }
+      // The catalogue is the inventory: only active items with stock left are
+      // published. A workspace that has not added any products yet keeps showing
+      // the legacy list from Settings so nothing goes blank.
+      const inventory = await all<any>(
+        env,
+        `SELECT id, code, name, name_ar, category, description, description_ar, price, stock, sizes, colours, photos
+           FROM products WHERE deleted_at IS NULL AND active = 1 AND stock > 0
+          ORDER BY created_at DESC LIMIT 200`
+      );
+      const products = inventory.length
+        ? inventory.map((p) => ({
+            id: p.id,
+            code: p.code,
+            name: p.name,
+            name_ar: p.name_ar,
+            price: Number(p.price || 0),
+            desc: p.description || "",
+            desc_ar: p.description_ar || "",
+            category: p.category || "",
+            stock: Number(p.stock || 0),
+            sizes: JSON.parse(p.sizes || "[]"),
+            colours: JSON.parse(p.colours || "[]"),
+            photos: JSON.parse(p.photos || "[]"),
+          }))
+        : JSON.parse(settings.storefront_products || "[]");
       return json({
         name: settings.storefront_name,
         tagline: settings.storefront_tagline,
         accent: settings.storefront_accent,
         whatsapp: settings.storefront_whatsapp,
         currency: settings.storefront_currency,
-        products: JSON.parse(settings.storefront_products || "[]"),
+        source: inventory.length ? "inventory" : "settings",
+        products,
         public_key: publicKey,
       });
     },
@@ -693,6 +719,19 @@ export const routes2: Route[] = [
           params: [contactId, customerName, email, body?.customer?.phone || "", "prospect", "Storefront", "", "", nowIso(), nowIso(), nowIso()],
         });
       }
+      // Every line that names a product moves stock. A line asking for more than
+      // is on hand is refused before anything is written, so a storefront never
+      // sells an item twice.
+      const stockMoves: { id: string; qty: number; code: string }[] = [];
+      for (const item of items) {
+        const productId = String(item?.product_id || "");
+        if (!productId) continue;
+        const product = await one<any>(env, "SELECT id, code, name, stock FROM products WHERE id = ? AND deleted_at IS NULL", [productId]);
+        if (!product) return fail("product_not_found", 409);
+        const qty = Math.max(1, Math.trunc(Number(item?.qty || 1)));
+        if (Number(product.stock || 0) < qty) return json({ error: "out_of_stock", product: product.code, available: Number(product.stock || 0) }, 409);
+        stockMoves.push({ id: productId, qty, code: product.code });
+      }
       const total = items.reduce((s, i) => s + Number(i.qty || 1) * Number(i.price || 0), 0);
       const orderId = uid("ord");
       const number = `SO-${new Date().getFullYear()}-${Math.floor(1000 + Math.random() * 9000)}`;
@@ -704,12 +743,19 @@ export const routes2: Route[] = [
           "new", body?.note || "", "website", nowIso()],
       });
       items.forEach((item: any, index: number) => {
+        const variant = [item?.size, item?.colour].filter(Boolean).join(" / ");
         statements.push({
-          sql: "INSERT INTO order_items (id,order_id,description,qty,unit_price,position) VALUES (?,?,?,?,?,?)",
+          sql: "INSERT INTO order_items (id,order_id,description,qty,unit_price,position,product_id,variant) VALUES (?,?,?,?,?,?,?,?)",
           params: [uid("oit"), orderId, String(item?.name || item?.description || "Item"), Number(item?.qty || 1),
-            Number(item?.price || 0), index],
+            Number(item?.price || 0), index, item?.product_id ? String(item.product_id) : null, variant || null],
         });
       });
+      for (const move of stockMoves) {
+        statements.push({
+          sql: "UPDATE products SET stock = stock - ?, updated_at = ? WHERE id = ? AND stock >= ?",
+          params: [move.qty, nowIso(), move.id, move.qty],
+        });
+      }
       statements.push({
         sql: "INSERT INTO activity (id,actor_id,kind,subject,entity_type,entity_id,created_at) VALUES (?,?,?,?,?,?,?)",
         params: [uid("act"), null, "order", `new website order ${number} from ${customerName}`, "order", orderId, nowIso()],
