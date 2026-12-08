@@ -212,7 +212,7 @@ export default function Products() {
         <div>
           <h1 className="page-title">{t("products.title")}</h1>
           <p className="page-sub">
-            {t("products.subtitle")} · {num(counts.total ?? 0, locale)} {t("products.title").toLowerCase()} ·{" "}
+            {t("products.subtitle")} · {num(counts.total ?? 0, locale)} {t("products.countLabel")} ·{" "}
             {num(counts.units ?? 0, locale)} {t("products.units")} · {money(counts.retail_value ?? 0, currency, locale)}
           </p>
         </div>

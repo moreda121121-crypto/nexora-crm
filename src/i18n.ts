@@ -667,6 +667,7 @@ const en = {
   products: {
     title: "Inventory",
     subtitle: "Products, stock and the codes the storefront sells under",
+    countLabel: "products",
     add: "Add product",
     new: "New product",
     edit: "Edit product",
@@ -1412,6 +1413,7 @@ const ar: Dict = {
   products: {
     title: "المخزن",
     subtitle: "المنتجات والمخزون والأكواد اللي المتجر بيبيع بيها",
+    countLabel: "منتج",
     add: "إضافة منتج",
     new: "منتج جديد",
     edit: "تعديل المنتج",
