@@ -162,6 +162,12 @@ export default function App() {
     return <InvoicePrint id={printId} />;
   }
 
+  // barcode label route renders on its own, with no app chrome
+  if (path.startsWith("/print/label/")) {
+    const labelId = path.split("/print/label/")[1]?.split("?")[0] ?? "";
+    return <LabelPrint id={labelId} />;
+  }
+
   // public invoice link (no auth)
   if (path.startsWith("/i/")) {
     const token = path.split("/i/")[1]?.split("?")[0] ?? "";
