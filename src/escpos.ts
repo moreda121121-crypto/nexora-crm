@@ -29,6 +29,7 @@ export function buildLabelEscPos(label: LabelData): Uint8Array {
 
   for (let i = 0; i < copies; i++) {
     push(0x1b, 0x40); // ESC @ reset
+    push(0x1d, 0x57, 0x40, 0x02); // GS W 64,2: print area 576 dots = 72 mm on an 80 mm head
     push(0x1b, 0x61, 0x01); // center
     push(0x1d, 0x48, 0x02); // HRI below the barcode
     push(0x1d, 0x66, 0x00); // font A

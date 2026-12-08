@@ -98,7 +98,7 @@ export default function Products() {
   const [busyPhoto, setBusyPhoto] = useState(false);
   const [labelFor, setLabelFor] = useState<any>(null);
   const [labelCopies, setLabelCopies] = useState("1");
-  const [labelSize, setLabelSize] = useState(() => localStorage.getItem("nx_label_size") || "40x30");
+  const [labelSize, setLabelSize] = useState(() => localStorage.getItem("nx_label_size_v2") || "80x50");
   const [printing, setPrinting] = useState(false);
   const canEdit = can("manage_products");
 
@@ -218,7 +218,7 @@ export default function Products() {
 
   const printInBrowser = () => {
     if (!labelFor) return;
-    localStorage.setItem("nx_label_size", labelSize);
+    localStorage.setItem("nx_label_size_v2", labelSize);
     const copies = Math.max(1, Math.min(20, Number(labelCopies) || 1));
     window.open(`/print/label/${labelFor.id}?w=${labelW}&h=${labelH}&copies=${copies}&auto=1`, "_blank", "width=560,height=460");
     setLabelFor(null);
@@ -521,9 +521,10 @@ export default function Products() {
               value={labelSize}
               onChange={(e) => setLabelSize(e.target.value)}
               options={[
-                { value: "40x30", label: "40 × 30 mm — 58 mm printer" },
-                { value: "50x30", label: "50 × 30 mm — 58 mm printer" },
+                { value: "80x50", label: "80 × 50 mm — 80 mm printer (XP-80)" },
                 { value: "70x40", label: "70 × 40 mm — 80 mm printer" },
+                { value: "40x30", label: "40 × 30 mm — 58 mm printer" },
+                { value: "50x30", label: "50 × 30 mm" },
               ]}
             />
           </Field>
