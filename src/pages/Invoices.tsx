@@ -470,12 +470,14 @@ export default function Invoices({ id }: { id?: string }) {
                 <span>-{money(invoice.discount, invoice.currency, locale)}</span>
               </div>
             ) : null}
-            <div className="row">
-              <span className="muted">
-                {t("common.tax")} ({invoice.tax_rate}%)
-              </span>
-              <span>{money(totals.tax, invoice.currency, locale)}</span>
-            </div>
+            {Number(totals.tax) > 0 ? (
+              <div className="row">
+                <span className="muted">
+                  {t("common.tax")} ({invoice.tax_rate}%)
+                </span>
+                <span>{money(totals.tax, invoice.currency, locale)}</span>
+              </div>
+            ) : null}
             <div className="row grand">
               <span>{t("common.total")}</span>
               <span>{money(totals.total, invoice.currency, locale)}</span>
