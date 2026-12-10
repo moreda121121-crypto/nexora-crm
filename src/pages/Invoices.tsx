@@ -348,7 +348,7 @@ export default function Invoices({ id, till = false }: { id?: string; till?: boo
       });
       const fresh = await reloadDetail(detail.invoice.id);
       setPay({ amount: "", paid_at: isoDay(new Date()), method: pay.method, note: "" });
-      toast.push(`${t("invoices.paymentSaved")} · ${t("invoices.remaining")}: ${money(fresh.due ?? 0, fresh.invoice.currency, locale)}`, "success");
+      toast.push(`${t("invoices.paymentSaved")} · ${t("invoices.remaining")}: ${money(fresh.due ?? 0, fresh.invoice.currency, locale)}`, "ok");
     } catch (e: any) {
       toast.push(e.status === 403 ? t("error.forbidden") : t("error.generic"), "error");
     } finally {
@@ -361,7 +361,7 @@ export default function Invoices({ id, till = false }: { id?: string; till?: boo
     try {
       await api.del(`/api/invoices/${detail.invoice.id}/payments/${paymentId}`);
       await reloadDetail(detail.invoice.id);
-      toast.push(t("invoices.paymentRemoved"), "success");
+      toast.push(t("invoices.paymentRemoved"), "ok");
     } catch (e: any) {
       toast.push(e.status === 403 ? t("error.forbidden") : t("error.generic"), "error");
     }
