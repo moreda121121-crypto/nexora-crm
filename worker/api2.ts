@@ -726,7 +726,32 @@ export const routes2: Route[] = [
       requireUser({ env, user } as Ctx);
       if (!(await can(env, user, "edit_records"))) return fail("forbidden", 403);
       if (!body?.status) return fail("status_required");
-      await exec(env, "UPDATE orders SET status = ? WHERE id = ? AND deleted_at IS NULL", [body.status, params.id]);
+      const order = await one<any>(env, "SELECT number, status, stock_returned_at FROM orders WHERE id = ? AND deleted_at IS NULL", [params.id]);
+      if (!order) return fail("not_found", 404);
+      const next = String(body.status);
+      const holding = !order.stock_returned_at;
+      const orderMoves = async () => {
+        const rows = await all<any>(env, "SELECT product_id, qty, variant FROM order_items WHERE order_id = ? AND product_id IS NOT NULL", [params.id]);
+        return rows.filter((row) => Number(row.qty) > 0)
+          .map((row) => ({ id: String(row.product_id), qty: Number(row.qty), variant: row.variant }));
+      };
+      if (next === "cancelled" && holding) {
+        const back = await orderMoves();
+        await run(env, [
+          ...(await stockMoves(env, back, 1)),
+          { sql: "UPDATE orders SET status = ?, stock_returned_at = ? WHERE id = ?", params: [next, nowIso(), params.id] },
+        ]);
+        if (back.length) await audit(env, user.id, "order.stock", "order", params.id, `${order.number}: cancelled, ${back.length} stock line(s) returned`);
+      } else if (next !== "cancelled" && !holding) {
+        const again = await orderMoves();
+        await run(env, [
+          ...(await stockMoves(env, again, -1)),
+          { sql: "UPDATE orders SET status = ?, stock_returned_at = NULL WHERE id = ?", params: [next, params.id] },
+        ]);
+        if (again.length) await audit(env, user.id, "order.stock", "order", params.id, `${order.number}: reopened, ${again.length} stock line(s) taken`);
+      } else {
+        await exec(env, "UPDATE orders SET status = ? WHERE id = ? AND deleted_at IS NULL", [next, params.id]);
+      }
       return json({ ok: true });
     },
   },
@@ -736,6 +761,18 @@ export const routes2: Route[] = [
     handler: async ({ env, user, params }) => {
       requireUser({ env, user } as Ctx);
       if (!(await can(env, user, "delete_records"))) return fail("forbidden", 403);
+      const order = await one<any>(env, "SELECT number, stock_returned_at FROM orders WHERE id = ? AND deleted_at IS NULL", [params.id]);
+      if (!order) return fail("not_found", 404);
+      if (!order.stock_returned_at) {
+        const rows = await all<any>(env, "SELECT product_id, qty, variant FROM order_items WHERE order_id = ? AND product_id IS NOT NULL", [params.id]);
+        const back = rows.filter((row) => Number(row.qty) > 0)
+          .map((row) => ({ id: String(row.product_id), qty: Number(row.qty), variant: row.variant }));
+        await run(env, [
+          ...(await stockMoves(env, back, 1)),
+          { sql: "UPDATE orders SET stock_returned_at = ? WHERE id = ?", params: [nowIso(), params.id] },
+        ]);
+        if (back.length) await audit(env, user.id, "order.stock", "order", params.id, `${order.number}: deleted, ${back.length} stock line(s) returned`);
+      }
       await exec(env, "UPDATE orders SET deleted_at = ?, deleted_by = ? WHERE id = ?", [nowIso(), user.id, params.id]);
       return json({ ok: true });
     },

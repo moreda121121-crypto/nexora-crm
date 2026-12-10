@@ -214,7 +214,7 @@ export default function Invoices({ id }: { id?: string }) {
                 variant="ghost"
                 title={t("invoices.voidConfirm")}
                 confirmLabel={t("invoices.invoiceVoid")}
-                cancelLabel={t("common.cancel")}
+                cancelLabel={t("common.back")}
                 onConfirm={() => voidInvoice(invoice.id)}
               >
                 {t("invoices.invoiceVoid")}
@@ -226,7 +226,7 @@ export default function Invoices({ id }: { id?: string }) {
                 variant="ghost"
                 title={t("invoices.deleteConfirm")}
                 confirmLabel={t("invoices.invoiceDelete")}
-                cancelLabel={t("common.cancel")}
+                cancelLabel={t("common.back")}
                 onConfirm={() => removeInvoice(invoice.id)}
               >
                 {t("invoices.invoiceDelete")}

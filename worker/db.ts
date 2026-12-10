@@ -481,6 +481,13 @@ export const MIGRATIONS: Migration[] = [
   {
     // Clothing shops count stock per size, not per item, and a sale line has to
     // say which size left the shelf.
+    version: 9,
+    name: "order_stock_returned",
+    statements: [
+      "ALTER TABLE orders ADD COLUMN stock_returned_at TEXT",
+    ],
+  },
+  {
     version: 8,
     name: "size_stock_and_line_variant",
     statements: [
