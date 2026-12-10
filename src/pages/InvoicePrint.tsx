@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from "react";
 import { api, fmtDate, money } from "../api";
 import type { Locale } from "../i18n";
 import { translate } from "../i18n";
+import { printerById } from "../printers";
 
 // 750x750 black-on-white emblem, prepared for a 203 DPI head. Printed 384 dots
 // wide, two thirds of the 576-dot printable width.
@@ -32,14 +33,29 @@ export default function InvoicePrint({ id }: { id: string }) {
   const [error, setError] = useState("");
   const [pageHeightMm, setPageHeightMm] = useState(0);
   const sheetRef = useRef<HTMLDivElement | null>(null);
+  // auto=1 opens the print dialog for the cashier. It fires once per visit:
+  // the flag is dropped from the URL as soon as it is used, so a reload or a
+  // second look at the page does not throw a dialog in his face again.
+  const autoFired = useRef(false);
 
   useEffect(() => {
     api
       .get<any>(`/api/invoices/${id}`)
       .then((d) => {
         setData(d);
-        if (params.get("auto") === "1") {
-          setTimeout(() => window.print(), 650);
+        if (params.get("auto") === "1" && !autoFired.current) {
+          autoFired.current = true;
+          const url = new URL(window.location.href);
+          url.searchParams.delete("auto");
+          window.history.replaceState({}, "", url.toString());
+          setTimeout(async () => {
+            try {
+              await (document as any).fonts?.ready;
+            } catch {
+              /* a missing font API is not a reason to skip the dialog */
+            }
+            window.print();
+          }, 650);
         }
       })
       .catch(() => setError("not found"));
@@ -89,6 +105,14 @@ export default function InvoicePrint({ id }: { id: string }) {
   const cur = invoice.currency;
 
   const totalQty = items.reduce((s: number, i: any) => s + Number(i.qty), 0);
+
+  // Chrome lists the label printer as "Barcode" on his machine, so the receipt
+  // page says out loud which printer that one is, using the model recorded for
+  // labels rather than a name typed into the hint.
+  const labelPrinterName = (() => {
+    const recorded = localStorage.getItem("nx_label_printer") || "xp-235b";
+    return printerById(recorded)?.name || "Xprinter XP-235B";
+  })();
 
   // Everything on the receipt header and footer is a setting with a default, so
   // the shop can change its logo, branches and phone without a rebuild.
@@ -143,6 +167,10 @@ export default function InvoicePrint({ id }: { id: string }) {
           .no-print { display: none !important; }
           body { background: #fff !important; margin: 0; }
           .sheet { box-shadow: none !important; border: 0 !important; margin: 0 !important; padding: 0 !important; }
+          /* The receipt keeps its 3 mm side margin on paper. Without this the
+             print reset above runs the rules edge to edge, and a printer with
+             a 2-4 mm dead zone clips them when the dialog is set to no margins. */
+          .thermal .sheet { padding: 0 24px !important; }
           .print-stage { padding: 0 !important; }
         }
         body { background: #f1eff7; }
@@ -203,7 +231,10 @@ export default function InvoicePrint({ id }: { id: string }) {
         </div>
 
         {format === "thermal" ? (
-          <div className="no-print small muted" style={{ padding: "8px 14px" }}>{t("invoices.thermalHint")}</div>
+          <div className="no-print small muted" style={{ padding: "8px 14px", maxWidth: 720, lineHeight: 1.7 }}>
+            <div>{t("invoices.thermalHint")}</div>
+            <div style={{ fontWeight: 700, color: "#8a1c1c" }}>{t("invoices.thermalPrinterWarn").replace("{name}", labelPrinterName)}</div>
+          </div>
         ) : null}
         <div className="print-stage">
           {format === "a4" ? (
