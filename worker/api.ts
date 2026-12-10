@@ -573,6 +573,38 @@ export const routes: Route[] = [
     },
   },
   {
+    // A customer's own invoice history. The list button opens this, and it is a
+    // GET so the modal can read it without creating anything: the same numbers
+    // the invoice list shows, matched by contact id and never by a copied name.
+    method: "GET",
+    path: "/api/contacts/:id",
+    handler: async ({ env, user, params }) => {
+      requireUser({ env, user } as Ctx);
+      const [row] = await all(env, `SELECT c.*, m.name AS company_name, u.name AS owner_name FROM contacts c
+        LEFT JOIN companies m ON m.id = c.company_id LEFT JOIN users u ON u.id = c.owner_id WHERE c.id = ?`, [params.id]);
+      if (!row) return fail("not_found", 404);
+      const invoices = await all<any>(env, `SELECT i.id, i.number, i.issue_date, i.status, i.currency,
+            COALESCE(i.discount, 0) AS discount, COALESCE(i.tax_rate, 0) AS tax_rate,
+            COALESCE((SELECT SUM(qty * unit_price) FROM invoice_items WHERE invoice_id = i.id), 0) AS subtotal,
+            COALESCE((SELECT SUM(amount) FROM invoice_payments p WHERE p.invoice_id = i.id), 0) AS payments_sum
+          FROM invoices i WHERE i.contact_id = ? AND i.deleted_at IS NULL
+          ORDER BY i.issue_date DESC, i.created_at DESC LIMIT 500`, [params.id]);
+      const withTotals = invoices.map((inv) => {
+        const subtotal = Number(inv.subtotal) || 0;
+        const discount = Number(inv.discount) || 0;
+        const tax = ((subtotal - discount) * (Number(inv.tax_rate) || 0)) / 100;
+        const total = Math.round((subtotal - discount + tax) * 100) / 100;
+        // Money actually collected: the dated payments, or the whole total for an
+        // invoice settled before payments were recorded.
+        const sum = Number(inv.payments_sum) || 0;
+        const paid = sum > 0 ? sum : String(inv.status) === "paid" ? total : 0;
+        return { ...inv, subtotal, total, paid, due: Math.max(0, Math.round((total - paid) * 100) / 100) };
+      });
+      const spent = withTotals.reduce((sum, inv) => sum + Number(inv.paid || 0), 0);
+      return json({ contact: row, invoices: withTotals, spent: Math.round(spent * 100) / 100 });
+    },
+  },
+  {
     method: "PATCH",
     path: "/api/contacts/:id",
     handler: async ({ env, user, body, params }) => {

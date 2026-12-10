@@ -716,6 +716,8 @@ export default function Contacts() {
                     <th>{t("invoices.issueDate")}</th>
                     <th>{t("invoices.status")}</th>
                     <th>{t("common.total")}</th>
+                    <th>{t("invoices.paidSoFar")}</th>
+                    <th>{t("invoices.remaining")}</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -724,11 +726,13 @@ export default function Contacts() {
                       <td>{inv.number}</td>
                       <td>{fmtDate(inv.issue_date, locale)}</td>
                       <td>
-                        <Pill tone={inv.status === "paid" ? "success" : inv.status === "sent" ? "info" : "neutral"}>
+                        <Pill tone={inv.status === "paid" ? "success" : inv.status === "sent" || inv.status === "partial" ? "info" : "neutral"}>
                           {t(`invoices.${inv.status || "draft"}`)}
                         </Pill>
                       </td>
                       <td>{money(inv.total, inv.currency || "EGP", locale)}</td>
+                      <td>{money(inv.paid || 0, inv.currency || "EGP", locale)}</td>
+                      <td>{money(inv.due || 0, inv.currency || "EGP", locale)}</td>
                     </tr>
                   ))}
                 </tbody>
