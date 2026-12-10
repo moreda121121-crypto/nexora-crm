@@ -12,16 +12,23 @@ const A4_CSS = `
 @page { size: A4; margin: 14mm 14mm 16mm; }
 `;
 
+// One authored pixel is one printer dot, so the sheet is laid out 576 dots
+// wide. 576 CSS px is 152 mm, which is not the width of the paper: the page box
+// is declared in millimetres and the dot layout is scaled by exactly 72/152.4,
+// so one authored dot lands on one dot of the 203 dpi head. Without a physical
+// page box the browser lays out a 152 mm page and the driver shrinks it to fit
+// the 80 mm roll, which is what printed the receipt at half size.
+const PRINT_SCALE = 72 / (576 / 96 * 25.4);
 // The receipt page is measured and the paper height is set to that measurement.
 // With "auto" the browser uses whatever paper the chosen printer has, so a
 // printer set up for 80 x 50 labels cuts the receipt after the header: only the
 // top of the receipt comes out.
-// One authored pixel is one printer dot, so the sheet is 576 dots wide and the
-// print step scales it to the 72 mm the head can actually mark.
-const DOT_SCALE = 72 / (576 / 96 * 25.4);
 const thermalCss = (heightMm: number) => `
-@page { size: 80mm ${heightMm ? `${heightMm}mm` : "auto"}; margin: 4mm 4mm; }
-@media print { .thermal .sheet { zoom: ${DOT_SCALE}; } }
+@page { size: 72mm ${heightMm ? `${heightMm}mm` : "auto"}; margin: 0; }
+@media print {
+  .thermal .sheet { transform: scale(${PRINT_SCALE.toFixed(6)}); transform-origin: top left; }
+  .thermal .thermal-wrap { width: 72mm; ${heightMm ? `height: ${heightMm}mm;` : ""} overflow: hidden; direction: ltr; }
+}
 `;
 
 export default function InvoicePrint({ id }: { id: string }) {
@@ -61,15 +68,19 @@ export default function InvoicePrint({ id }: { id: string }) {
       .catch(() => setError("not found"));
   }, [id]);
 
-  // Measure the rendered receipt so the page box matches it exactly.
+  // Measure the rendered receipt so the page box matches it exactly. The sheet
+  // is measured at its authored size, and the printed height is that measurement
+  // through the same 72/152.4 scale the print step uses.
   useEffect(() => {
     if (!data || format !== "thermal") return;
-    const frame = window.requestAnimationFrame(() => {
+    const measure = () => {
       const node = sheetRef.current;
       if (!node) return;
       const px = node.getBoundingClientRect().height;
-      setPageHeightMm(Math.max(40, Math.ceil((px * DOT_SCALE * 25.4) / 96) + 8));
-    });
+      setPageHeightMm(Math.max(40, Math.ceil((px * PRINT_SCALE * 25.4) / 96)));
+    };
+    const frame = window.requestAnimationFrame(measure);
+    (document as any).fonts?.ready?.then(() => window.requestAnimationFrame(measure)).catch(() => {});
     return () => window.cancelAnimationFrame(frame);
   }, [data, format, locale]);
 
@@ -396,7 +407,8 @@ export default function InvoicePrint({ id }: { id: string }) {
               <div style={{ marginTop: 30, fontSize: 9.5, color: "#918ba1", textAlign: "center" }}>{t("invoices.thanks")}</div>
             </div>
           ) : (
-            <div className="sheet thermal-sheet" ref={sheetRef}>
+            <div className="thermal-wrap">
+              <div className="sheet thermal-sheet" ref={sheetRef}>
               <div className="r-header">
                 {receiptLogo ? <img className="r-logo-img" src={receiptLogo} alt="" /> : null}
                 {showReceiptName ? <div className="r-title">{receiptTitleAr}</div> : null}
@@ -491,6 +503,7 @@ export default function InvoicePrint({ id }: { id: string }) {
                     {receiptPhone}
                   </div>
                 ) : null}
+              </div>
               </div>
             </div>
           )}
