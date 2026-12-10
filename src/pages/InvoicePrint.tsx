@@ -254,6 +254,7 @@ export default function InvoicePrint({ id }: { id: string }) {
            label prints solid black at a size the head can resolve. */
         .thermal .r-k { width: auto; flex: none; color: #000; font-weight: 700; line-height: 1.25; }
         .thermal .r-v { font-weight: 700; white-space: nowrap; line-height: 1.25; }
+        .thermal .r-clip { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
         /* A little air between the numeric columns, or السعر and الكمية touch at
            this size. The name column takes the loss and cuts with an ellipsis. */
         .thermal .r-head, .thermal .r-nums { display: grid; grid-template-columns: 1fr 12.5mm 9mm 14.5mm; column-gap: 1mm; }
@@ -472,10 +473,21 @@ export default function InvoicePrint({ id }: { id: string }) {
                   <span className="r-k">{t("receipt.cashier")}</span>
                   <span className="r-v">{receiptCashier}</span>
                 </div>
-                <div className="r-kv">
-                  <span className="r-k">{t("receipt.shift")}</span>
-                  <span className="r-v">{receiptShift}</span>
-                </div>
+                {/* The customer is printed only when there is one: an invoice
+                    with no customer gets no customer rows at all, rather than a
+                    label with nothing beside it. */}
+                {invoice.contact_name ? (
+                  <div className="r-kv">
+                    <span className="r-k">{t("receipt.customer")}</span>
+                    <span className="r-v r-clip">{invoice.contact_name}</span>
+                  </div>
+                ) : null}
+                {invoice.contact_phone ? (
+                  <div className="r-kv">
+                    <span className="r-k">{t("receipt.phone")}</span>
+                    <span className="r-v" dir="ltr">{invoice.contact_phone}</span>
+                  </div>
+                ) : null}
                 <div className="r-kv">
                   <span className="r-k">{t("receipt.bon")}</span>
                   <span className="r-v">{invoice.number}</span>
