@@ -92,11 +92,16 @@ export default function Invoices({ id }: { id?: string }) {
       unit_price: price,
       catalogue_price: price,
     };
-    const items = [...(form.items as any[])];
-    const blank = items.findIndex((i: any) => !String(i.description || "").trim() && !i.product_id);
-    if (blank >= 0) items[blank] = line;
-    else items.push(line);
-    setForm({ ...form, items });
+    // The line goes into whatever the form holds at the moment the gun fires,
+    // never into a copy captured when the handler was created: a scan that
+    // arrives while a keystroke is still settling must not be overwritten by it.
+    setForm((prev: any) => {
+      const items = [...(prev.items || [])];
+      const blank = items.findIndex((i: any) => !String(i.description || "").trim() && !i.product_id);
+      if (blank >= 0) items[blank] = line;
+      else items.push(line);
+      return { ...prev, items };
+    });
     setScanNote({ code, ok: true, text: `${name} · ${money(price, form.currency, locale)}` });
   };
 
@@ -124,7 +129,10 @@ export default function Invoices({ id }: { id?: string }) {
         items: [{ description: "", qty: 1, unit_price: 0 }],
       });
       await load();
-      navigate(`/invoices/${res.id}`);
+      // The sale is recorded before any paper exists: طبع saves it and then opens
+      // its receipt, so a slip can never be handed over for an invoice that was
+      // never written down.
+      navigate(`/print/invoice/${res.id}?format=thermal&auto=1`);
     } catch (e: any) {
       toast.push(e.status === 403 ? t("error.forbidden") : t("error.generic"), "error");
     }
@@ -578,7 +586,9 @@ export default function Invoices({ id }: { id?: string }) {
         footer={
           <>
             <Button onClick={() => setCreating(false)}>{t("common.cancel")}</Button>
-            <Button variant="primary" onClick={create}>{t("common.create")}</Button>
+            <Button variant="primary" onClick={create}>
+              {locale === "ar" ? "طبع" : "Print"}
+            </Button>
           </>
         }
       >

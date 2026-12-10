@@ -12,24 +12,21 @@ const A4_CSS = `
 @page { size: A4; margin: 14mm 14mm 16mm; }
 `;
 
-// One authored pixel is one printer dot, so the sheet is laid out 576 dots
-// wide. 576 CSS px is 152 mm, which is not the width of the paper: the page box
-// is declared in millimetres and the dot layout is scaled by exactly 72/152.4,
-// so one authored dot lands on one dot of the 203 dpi head. Without a physical
-// page box the browser lays out a 152 mm page and the driver shrinks it to fit
-// the 80 mm roll, which is what printed the receipt at half size.
-const PRINT_SCALE = 72 / (576 / 96 * 25.4);
-// The receipt page is measured and the paper height is set to that measurement,
-// and it is never "auto". With an auto height the browser uses whatever paper
-// the driver has and paginates the 152 mm-wide dot layout on it, so the slip
-// ends after the second item and the totals and footer never print. The height
-// also has to be on the wrapper: that fixed, clipped box is what stops Chrome
-// paginating the unscaled layout before the print transform shrinks it.
+// The receipt is authored natively at 72 mm: the design was drawn on a 203 dpi
+// head, where 8 dots are exactly 1 mm, so every size below is the dot value
+// divided by 8 and one authored dot still lands on one dot of the paper.
+// There is no scale transform and no clipped box on purpose. Chrome clipped the
+// transformed sheet against the wrapper's height, Firefox clipped it in the
+// sheet's own unscaled coordinates, and that is why the same page printed whole
+// in one browser and stopped after the بون row in the other. Nothing here can be
+// reflowed or clipped by either: the content is the page, and the page box is
+// the measured content plus 2 mm of slack, so a rounding difference prints a
+// sliver of blank paper instead of eating the totals.
+const THERMAL_PAD_MM = 2;
 const thermalCss = (heightMm: number) => `
 @page { size: 72mm ${heightMm}mm; margin: 0; }
 @media print {
-  .thermal .sheet { transform: scale(${PRINT_SCALE.toFixed(6)}); transform-origin: top left; }
-  .thermal .thermal-wrap { width: 72mm; height: ${heightMm}mm; overflow: hidden; direction: ltr; }
+  .thermal .thermal-wrap { width: 72mm; height: auto; overflow: visible; direction: ltr; }
 }
 `;
 
@@ -71,7 +68,7 @@ export default function InvoicePrint({ id }: { id: string }) {
     const node = sheetRef.current;
     if (node) {
       const px = node.getBoundingClientRect().height;
-      setPageHeightMm(Math.max(40, Math.ceil((px * PRINT_SCALE * 25.4) / 96)));
+      setPageHeightMm(Math.max(40, Math.ceil((px * 25.4) / 96) + THERMAL_PAD_MM));
       await settle();
     }
     window.print();
@@ -106,7 +103,7 @@ export default function InvoicePrint({ id }: { id: string }) {
       const node = sheetRef.current;
       if (!node) return;
       const px = node.getBoundingClientRect().height;
-      setPageHeightMm(Math.max(40, Math.ceil((px * PRINT_SCALE * 25.4) / 96)));
+      setPageHeightMm(Math.max(40, Math.ceil((px * 25.4) / 96) + THERMAL_PAD_MM));
     };
     const frame = window.requestAnimationFrame(measure);
     void imagesReady().then(() => window.requestAnimationFrame(measure));
@@ -232,7 +229,7 @@ export default function InvoicePrint({ id }: { id: string }) {
           /* The receipt keeps its 3 mm side margin on paper. Without this the
              print reset above runs the rules edge to edge, and a printer with
              a 2-4 mm dead zone clips them when the dialog is set to no margins. */
-          .thermal .sheet { padding: 0 24px !important; }
+          .thermal .sheet { padding: 0 3mm !important; }
           .print-stage { padding: 0 !important; }
         }
         body { background: #f1eff7; }
@@ -242,46 +239,46 @@ export default function InvoicePrint({ id }: { id: string }) {
         /* The receipt is laid out in printer dots: 1px here is one dot on the
            203 DPI head, so 576px is the full 80 mm width and a 1px line is a
            true one-dot hairline. It is only scaled at print time (see below). */
-        .thermal .sheet { width: 576px; padding: 0 24px; box-sizing: border-box; font-family: "Cairo", "Noto Kufi Arabic", "Segoe UI", Tahoma, Arial, sans-serif; color: #000; background: #fff; }
-        .thermal .r-header { text-align: center; padding: 10px 0 6px; }
-        .thermal .r-logo-img { width: 384px; height: 384px; display: block; margin: 0 auto 8px; }
-        .thermal .r-title { font-size: 42px; font-weight: 800; line-height: 1.12; }
-        .thermal .r-title-en { font-size: 13px; font-weight: 600; letter-spacing: 0.32em; text-transform: uppercase; margin-top: 8px; }
-        .thermal .r-rule { border-top: 1px solid #000; }
+        .thermal .sheet { width: 72mm; padding: 0 3mm; box-sizing: border-box; font-family: "Cairo", "Noto Kufi Arabic", "Segoe UI", Tahoma, Arial, sans-serif; color: #000; background: #fff; }
+        .thermal .r-header { text-align: center; padding: 1.25mm 0 0.75mm; }
+        .thermal .r-logo-img { width: 48mm; height: 48mm; display: block; margin: 0 auto 1mm; }
+        .thermal .r-title { font-size: 5.25mm; font-weight: 800; line-height: 1.12; }
+        .thermal .r-title-en { font-size: 1.625mm; font-weight: 600; letter-spacing: 0.32em; text-transform: uppercase; margin-top: 1mm; }
+        .thermal .r-rule { border-top: 0.125mm solid #000; }
         /* One label and one value per line: four columns of Arabic at the size
            that survives a 203 dpi head do not fit in 72 mm, and stacked rows are
            what his old paper slip looks like anyway. */
-        .thermal .r-meta { display: flex; flex-direction: column; gap: 4px; padding: 7px 0; font-size: 20px; }
-        .thermal .r-kv { display: flex; gap: 12px; align-items: baseline; justify-content: space-between; }
+        .thermal .r-meta { display: flex; flex-direction: column; gap: 0.5mm; padding: 0.875mm 0; font-size: 2.5mm; }
+        .thermal .r-kv { display: flex; gap: 1.5mm; align-items: baseline; justify-content: space-between; }
         /* 203 dpi: no grey. A 58% grey label dithers into scattered dots, so every
            label prints solid black at a size the head can resolve. */
         .thermal .r-k { width: auto; flex: none; color: #000; font-weight: 700; line-height: 1.25; }
         .thermal .r-v { font-weight: 700; white-space: nowrap; line-height: 1.25; }
         /* A little air between the numeric columns, or السعر and الكمية touch at
            this size. The name column takes the loss and cuts with an ellipsis. */
-        .thermal .r-head, .thermal .r-nums { display: grid; grid-template-columns: 1fr 100px 72px 116px; column-gap: 8px; }
-        .thermal .r-head { font-size: 20px; font-weight: 700; letter-spacing: 0.02em; color: #000; padding-bottom: 6px; border-bottom: 1px solid #000; }
+        .thermal .r-head, .thermal .r-nums { display: grid; grid-template-columns: 1fr 12.5mm 9mm 14.5mm; column-gap: 1mm; }
+        .thermal .r-head { font-size: 2.5mm; font-weight: 700; letter-spacing: 0.02em; color: #000; padding-bottom: 0.75mm; border-bottom: 0.125mm solid #000; }
         .thermal .r-head span:not(:first-child), .thermal .r-nums span { text-align: end; }
         /* One row per item: the name keeps the space the numbers do not need
            and is cut with an ellipsis rather than pushing them out or wrapping. */
-        .thermal .r-item { display: grid; grid-template-columns: 1fr 100px 72px 116px; column-gap: 8px; align-items: baseline; padding: 7px 0 0; break-inside: avoid; }
-        .thermal .r-name { font-size: 20px; font-weight: 600; line-height: 1.4; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-        .thermal .r-name.tight { font-size: 18px; }
-        .thermal .r-nums { display: contents; font-size: 18px; line-height: 1.4; }
+        .thermal .r-item { display: grid; grid-template-columns: 1fr 12.5mm 9mm 14.5mm; column-gap: 1mm; align-items: baseline; padding: 0.875mm 0 0; break-inside: avoid; }
+        .thermal .r-name { font-size: 2.5mm; font-weight: 600; line-height: 1.4; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+        .thermal .r-name.tight { font-size: 2.25mm; }
+        .thermal .r-nums { display: contents; font-size: 2.25mm; line-height: 1.4; }
         .thermal .r-nums span:first-child { grid-column: 2; }
-        .thermal .r-totals { padding: 8px 0 4px; border-top: 1px solid #000; }
-        .thermal .r-tgrid { display: grid; grid-template-columns: 1fr 1fr; gap: 0 24px; align-items: end; padding-bottom: 5px; }
-        .thermal .r-tcell { display: flex; flex-direction: column; gap: 4px; }
+        .thermal .r-totals { padding: 1mm 0 0.5mm; border-top: 0.125mm solid #000; }
+        .thermal .r-tgrid { display: grid; grid-template-columns: 1fr 1fr; gap: 0 3mm; align-items: end; padding-bottom: 0.625mm; }
+        .thermal .r-tcell { display: flex; flex-direction: column; gap: 0.5mm; }
         .thermal .r-tcell.end { align-items: flex-end; text-align: end; }
-        .thermal .r-tlabel { font-size: 20px; font-weight: 700; color: #000; }
-        .thermal .r-tbig { font-size: 34px; font-weight: 800; line-height: 1.05; }
-        .thermal .r-tmid { font-size: 24px; font-weight: 700; line-height: 1.1; }
-        .thermal .r-tline { display: flex; justify-content: space-between; gap: 12px; font-size: 20px; font-weight: 600; line-height: 1.3; }
-        .thermal .r-tgrid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 0 24px; }
+        .thermal .r-tlabel { font-size: 2.5mm; font-weight: 700; color: #000; }
+        .thermal .r-tbig { font-size: 4.25mm; font-weight: 800; line-height: 1.05; }
+        .thermal .r-tmid { font-size: 3mm; font-weight: 700; line-height: 1.1; }
+        .thermal .r-tline { display: flex; justify-content: space-between; gap: 1.5mm; font-size: 2.5mm; font-weight: 600; line-height: 1.3; }
+        .thermal .r-tgrid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 0 3mm; }
         .thermal .r-tline strong { font-weight: 700; }
-        .thermal .r-footer { text-align: center; font-size: 20px; font-weight: 600; line-height: 1.5; padding: 8px 0 12px; border-top: 1px solid #000; margin-top: 8px; }
-        .thermal .r-shop { font-weight: 800; font-size: 21px; margin-top: 5px; }
-        .thermal .r-phone { font-size: 20px; font-weight: 600; margin-top: 3px; }
+        .thermal .r-footer { text-align: center; font-size: 2.5mm; font-weight: 600; line-height: 1.5; padding: 1mm 0 1.5mm; border-top: 0.125mm solid #000; margin-top: 1mm; }
+        .thermal .r-shop { font-weight: 800; font-size: 2.625mm; margin-top: 0.625mm; }
+        .thermal .r-phone { font-size: 2.5mm; font-weight: 600; margin-top: 0.375mm; }
       `}</style>
 
       <div className={`print-page ${format}`}>
