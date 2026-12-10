@@ -834,7 +834,7 @@ html[dir="rtl"] @keyframes slideIn { from { transform: translateX(-24px); opacit
 .product-photo img { width: 100%; height: 100%; object-fit: cover; display: block; }
 
 /* ── invoice line items: inventory pick or typed by hand ──────────────────── */
-.item-row.inv-item { grid-template-columns: 172px minmax(0, 1fr) 64px 92px 96px 32px; }
+.item-row.inv-item { grid-template-columns: 172px minmax(0, 1fr) 64px 116px 96px 32px; }
 @media (max-width: 760px) {
   .item-row.inv-item { grid-template-columns: 1fr 1fr; }
   .item-row.inv-item .amt { text-align: start; }

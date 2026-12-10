@@ -3,6 +3,8 @@ import { api, fmtDate, isoDay, money } from "../api";
 import { useApp } from "../App";
 import { Button, ConfirmButton, EmptyState, Field, Icon, Input, Logo, Modal, Pill, Select, Spinner, Textarea, useToast } from "../ui";
 import Attachments from "../Attachments";
+import { useBarcodeScan } from "../scan";
+import { discountFor } from "../posTotals";
 import { downloadInvoicePdf } from "../pdf";
 import { describePrintFailure, openDrawer } from "../escpos";
 import { directPrintSupported, printReceipt } from "../receipt";
@@ -23,10 +25,16 @@ export default function Invoices({ id }: { id?: string }) {
   const [drawerBusy, setDrawerBusy] = useState(false);
   const [contacts, setContacts] = useState<any[]>([]);
   const [products, setProducts] = useState<any[]>([]);
+  // The till is this page now. It sends its own tax rate, and it is zero: the
+  // shop is not charging tax and the receipt prints no tax line. The field stays
+  // on the form so a taxed invoice is still possible, but it starts at zero
+  // instead of inheriting a settings default nobody at the counter chose.
   const [form, setForm] = useState<any>({
     currency: currency,
-    tax_rate: Number(boot.settings.invoice_tax_rate ?? 0),
+    tax_rate: 0,
     discount: 0,
+    discount_type: "amount",
+    discount_value: 0,
     issue_date: isoDay(new Date()),
     due_date: isoDay(new Date(Date.now() + 14 * 864e5)),
     status: "draft",
@@ -56,13 +64,65 @@ export default function Invoices({ id }: { id?: string }) {
     api.get<any>("/api/products").then((r) => setProducts(r.rows || [])).catch(() => {});
   }, []);
 
+  // A barcode gun in keyboard mode is a keyboard: it types the code wherever the
+  // cursor happens to be. The page listens on the document, so a scan lands on the
+  // invoice without anyone clicking a box first, and every scan answers out loud -
+  // the item that went in, or the exact code that matched nothing.
+  const [scanNote, setScanNote] = useState<{ code: string; ok: boolean; text: string } | null>(null);
+
+  const addScannedCode = (raw: string) => {
+    const code = String(raw || "").trim();
+    if (!code) return;
+    const wanted = code.toUpperCase();
+    const product = products.find(
+      (p: any) => String(p.code || "").toUpperCase() === wanted || String(p.barcode || "") === code
+    );
+    if (!product) {
+      setScanNote({ code, ok: false, text: "" });
+      return;
+    }
+    const name = locale === "ar" && product.name_ar ? product.name_ar : product.name;
+    const price = Number(product.price || 0);
+    const line = {
+      product_id: product.id,
+      variant: "",
+      description: name,
+      description_ar: product.name_ar || "",
+      qty: 1,
+      unit_price: price,
+      catalogue_price: price,
+    };
+    const items = [...(form.items as any[])];
+    const blank = items.findIndex((i: any) => !String(i.description || "").trim() && !i.product_id);
+    if (blank >= 0) items[blank] = line;
+    else items.push(line);
+    setForm({ ...form, items });
+    setScanNote({ code, ok: true, text: `${name} · ${money(price, form.currency, locale)}` });
+  };
+
+  useBarcodeScan(addScannedCode);
+
   const create = async () => {
     const items = (form.items as any[]).filter((i) => String(i.description || "").trim());
     if (!items.length) return toast.push(t("invoices.lineItems"), "error");
+    // The server takes a discount as an amount, so the percentage on screen is
+    // turned into piastres here, by the same function the screen totals use.
+    const subtotalNow = items.reduce((sum: number, i: any) => sum + Number(i.qty || 0) * Number(i.unit_price || 0), 0);
+    const { amount } = discountFor(subtotalNow, form.discount_type, Number(form.discount_value || 0));
     try {
-      const res = await api.post<{ id: string; number: string }>("/api/invoices", { ...form, items });
+      const res = await api.post<{ id: string; number: string }>("/api/invoices", {
+        ...form,
+        items,
+        discount: amount,
+        tax_rate: Number(form.tax_rate) || 0,
+      });
       setCreating(false);
-      setForm({ ...form, items: [{ description: "", qty: 1, unit_price: 0 }] });
+      setForm({
+        ...form,
+        discount: 0,
+        discount_value: 0,
+        items: [{ description: "", qty: 1, unit_price: 0 }],
+      });
       await load();
       navigate(`/invoices/${res.id}`);
     } catch (e: any) {
@@ -439,7 +499,9 @@ export default function Invoices({ id }: { id?: string }) {
 
   const counts = data?.counts ?? {};
   const subtotal = (form.items as any[]).reduce((s, i) => s + Number(i.qty || 0) * Number(i.unit_price || 0), 0);
-  const tax = ((subtotal - Number(form.discount || 0)) * Number(form.tax_rate || 0)) / 100;
+  const disc = discountFor(subtotal, form.discount_type, Number(form.discount_value || 0));
+  const tax = ((subtotal - disc.amount) * Number(form.tax_rate || 0)) / 100;
+  const total = subtotal - disc.amount + tax;
 
   return (
     <>
@@ -539,6 +601,43 @@ export default function Invoices({ id }: { id?: string }) {
 
         <div>
           <div className="inv-label">{t("invoices.lineItems")}</div>
+          <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: 10, marginBottom: 10 }}>
+            <input
+              data-scan-box="1"
+              aria-label={locale === "ar" ? "امسح الباركود أو اكتب الكود" : "Scan or type a code"}
+              placeholder={locale === "ar" ? "امسح الباركود أو اكتب الكود" : "Scan the barcode or type the item code"}
+              style={{
+                flex: "1 1 260px",
+                height: 38,
+                borderRadius: 10,
+                border: "1px solid var(--line, #e6e3ee)",
+                padding: "0 12px",
+                font: "inherit",
+              }}
+              onKeyDown={(e) => {
+                if (e.key !== "Enter") return;
+                e.preventDefault();
+                const input = e.currentTarget as HTMLInputElement;
+                const value = input.value;
+                input.value = "";
+                addScannedCode(value);
+              }}
+            />
+            {scanNote ? (
+              <span
+                role="status"
+                style={{ fontSize: 13, fontWeight: 600, color: scanNote.ok ? "#1a7f4b" : "#b3261e" }}
+              >
+                {scanNote.ok
+                  ? locale === "ar"
+                    ? `اتضاف: ${scanNote.text}`
+                    : `Added: ${scanNote.text}`
+                  : locale === "ar"
+                    ? `الكود اللي وصل: ${scanNote.code} — مفيش صنف بالكود ده`
+                    : `Scanned ${scanNote.code} — no item carries this code`}
+              </span>
+            ) : null}
+          </div>
           <div className="items-editor">
             {(form.items as any[]).map((item, idx) => (
               <div className="item-row inv-item" key={idx}>
@@ -557,6 +656,7 @@ export default function Invoices({ id }: { id?: string }) {
                             description: locale === "ar" && product.name_ar ? product.name_ar : product.name,
                             description_ar: product.name_ar || "",
                             unit_price: Number(product.price || 0),
+                            catalogue_price: Number(product.price || 0),
                           }
                         : { ...item, product_id: "", variant: "", description_ar: "" };
                       setForm({ ...form, items });
@@ -613,15 +713,50 @@ export default function Invoices({ id }: { id?: string }) {
                     setForm({ ...form, items });
                   }}
                 />
-                <Input
-                  type="number"
-                  value={item.unit_price}
-                  onChange={(e) => {
-                    const items = [...form.items];
-                    items[idx] = { ...item, unit_price: Number(e.target.value) };
-                    setForm({ ...form, items });
-                  }}
-                />
+                <div style={{ display: "flex", flexDirection: "column", gap: 3 }}>
+                  <Input
+                    type="number"
+                    aria-label={locale === "ar" ? "سعر الوحدة" : "Unit price"}
+                    value={item.unit_price}
+                    onChange={(e) => {
+                      const items = [...form.items];
+                      items[idx] = { ...item, unit_price: Number(e.target.value) };
+                      setForm({ ...form, items });
+                    }}
+                  />
+                  {(() => {
+                    // A price he changed at the counter stays changed, but the
+                    // catalogue price stays visible beside it so he can see what
+                    // the shelf says and put it back with one click.
+                    const catalogue = Number(item.catalogue_price);
+                    if (!Number.isFinite(catalogue) || catalogue <= 0) return null;
+                    if (Math.abs(catalogue - Number(item.unit_price || 0)) < 0.005) return null;
+                    return (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const items = [...form.items];
+                          items[idx] = { ...item, unit_price: catalogue };
+                          setForm({ ...form, items });
+                        }}
+                        style={{
+                          background: "none",
+                          border: 0,
+                          padding: 0,
+                          cursor: "pointer",
+                          fontSize: 11,
+                          lineHeight: 1.2,
+                          color: "var(--muted, #6b6780)",
+                          textAlign: "start",
+                          textDecoration: "underline",
+                        }}
+                        title={locale === "ar" ? "رجّع سعر الكتالوج" : "Reset to the catalogue price"}
+                      >
+                        {locale === "ar" ? `الكتالوج ${catalogue}` : `catalogue ${catalogue}`} · {locale === "ar" ? "رجّع" : "reset"}
+                      </button>
+                    );
+                  })()}
+                </div>
                 <span className="amt">{money(Number(item.qty) * Number(item.unit_price), form.currency, locale)}</span>
                 <button
                   className="icon-btn"
@@ -645,14 +780,64 @@ export default function Invoices({ id }: { id?: string }) {
           <p className="small muted" style={{ marginTop: 8 }}>{t("invoices.stockNote")}</p>
         </div>
 
-        <div className="form-grid">
-          <Field label={t("invoices.taxRate")}>
-            <Input type="number" value={form.tax_rate} onChange={(e) => setForm({ ...form, tax_rate: Number(e.target.value) })} />
-          </Field>
+        <div style={{ display: "flex", flexWrap: "wrap", alignItems: "flex-end", gap: 10, marginTop: 14 }}>
           <Field label={t("common.discount")}>
-            <Input type="number" value={form.discount} onChange={(e) => setForm({ ...form, discount: Number(e.target.value) })} />
+            <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
+              <div style={{ display: "flex", border: "1px solid var(--line, #e6e3ee)", borderRadius: 10, overflow: "hidden" }}>
+                {(["amount", "percent"] as const).map((kind) => {
+                  const on = (form.discount_type || "amount") === kind;
+                  return (
+                    <button
+                      key={kind}
+                      type="button"
+                      aria-pressed={on}
+                      onClick={() => setForm({ ...form, discount_type: kind })}
+                      style={{
+                        border: 0,
+                        padding: "0 12px",
+                        height: 34,
+                        cursor: "pointer",
+                        font: "inherit",
+                        fontSize: 13,
+                        fontWeight: on ? 700 : 500,
+                        background: on ? "var(--ink, #1d1b26)" : "transparent",
+                        color: on ? "#fff" : "inherit",
+                      }}
+                    >
+                      {kind === "amount"
+                        ? locale === "ar" ? "مبلغ" : "Amount"
+                        : locale === "ar" ? "نسبة %" : "Percent %"}
+                    </button>
+                  );
+                })}
+              </div>
+              <Input
+                type="number"
+                min={0}
+                style={{ width: 110 }}
+                aria-label={locale === "ar" ? "قيمة الخصم" : "Discount value"}
+                value={form.discount_value ?? 0}
+                onChange={(e) => setForm({ ...form, discount_value: Number(e.target.value) })}
+              />
+            </div>
+          </Field>
+          <Field label={t("invoices.taxRate")}>
+            <Input
+              type="number"
+              min={0}
+              style={{ width: 90 }}
+              value={form.tax_rate}
+              onChange={(e) => setForm({ ...form, tax_rate: Number(e.target.value) })}
+            />
           </Field>
         </div>
+        {disc.capped ? (
+          <p className="small" style={{ color: "#b3261e", marginTop: 6 }}>
+            {locale === "ar"
+              ? `الخصم أكبر من الإجمالي، فاتحسب على الإجمالي كله: ${money(disc.amount, form.currency, locale)}`
+              : `The discount is larger than the subtotal, so it was capped at ${money(disc.amount, form.currency, locale)}`}
+          </p>
+        ) : null}
         <Field label={t("invoices.notes")}>
           <Textarea value={form.notes || ""} onChange={(e) => setForm({ ...form, notes: e.target.value })} />
         </Field>
@@ -662,13 +847,26 @@ export default function Invoices({ id }: { id?: string }) {
             <span className="muted">{t("common.subtotal")}</span>
             <span>{money(subtotal, form.currency, locale)}</span>
           </div>
-          <div className="row">
-            <span className="muted">{t("common.tax")}</span>
-            <span>{money(tax, form.currency, locale)}</span>
-          </div>
+          {disc.amount > 0 ? (
+            <div className="row">
+              <span className="muted">
+                {t("common.discount")}
+                {form.discount_type === "percent" ? ` (${disc.shownValue}%)` : ""}
+              </span>
+              <span>-{money(disc.amount, form.currency, locale)}</span>
+            </div>
+          ) : null}
+          {Number(form.tax_rate) > 0 ? (
+            <div className="row">
+              <span className="muted">
+                {t("common.tax")} ({form.tax_rate}%)
+              </span>
+              <span>{money(tax, form.currency, locale)}</span>
+            </div>
+          ) : null}
           <div className="row grand">
             <span>{t("common.total")}</span>
-            <span>{money(subtotal - Number(form.discount || 0) + tax, form.currency, locale)}</span>
+            <span>{money(total, form.currency, locale)}</span>
           </div>
         </div>
       </Modal>

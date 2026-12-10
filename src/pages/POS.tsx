@@ -267,6 +267,7 @@ export default function POS() {
             <Icon name="store" size={16} />
             <input
               ref={scanRef}
+              data-scan-box="1"
               className="input"
               inputMode="text"
               autoComplete="off"
