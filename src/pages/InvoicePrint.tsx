@@ -115,6 +115,13 @@ export default function InvoicePrint({ id }: { id: string }) {
   const receiptGross = Math.max(0, Number(totals.subtotal) || 0);
   const receiptNet = Math.max(0, receiptGross - storedDiscount);
   const receiptPaid = receiptNet + storedTax;
+  // What is recorded against the invoice is its status: the app keeps no
+  // separate payment rows, so an invoice that is not marked paid has nothing
+  // against it. A receipt that claims paid in full is the one a customer keeps
+  // and quotes back, so the paid line follows the status and the rest is due.
+  const isPaid = String(invoice.status || "") === "paid";
+  const receiptPaidAmount = isPaid ? receiptPaid : 0;
+  const receiptDue = Math.max(0, receiptPaid - receiptPaidAmount);
 
   // Chrome lists the label printer as "Barcode" on his machine, so the receipt
   // page says out loud which printer that one is, using the model recorded for
@@ -453,14 +460,20 @@ export default function InvoicePrint({ id }: { id: string }) {
                     <strong>{money(storedTax, cur, locale)}</strong>
                   </div>
                 ) : null}
+                {!isPaid ? (
+                  <div className="r-tline">
+                    <span>{t("invoices.status")}</span>
+                    <strong>{t(`invoices.${invoice.status || "draft"}`)}</strong>
+                  </div>
+                ) : null}
                 <div className="r-tline">
                   <span>{t("receipt.paid")}</span>
-                  <strong>{money(receiptPaid, cur, locale)}</strong>
+                  <strong>{money(receiptPaidAmount, cur, locale)}</strong>
                 </div>
                 <div className="r-tgrid2">
                   <div className="r-tline">
                     <span>{t("receipt.due")}</span>
-                    <strong>{money(0, cur, locale)}</strong>
+                    <strong>{money(receiptDue, cur, locale)}</strong>
                   </div>
                   <div className="r-tline">
                     <span>{t("receipt.discount")}</span>
