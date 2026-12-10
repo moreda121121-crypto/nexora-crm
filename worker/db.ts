@@ -419,7 +419,7 @@ const SCHEMA_V2 = [
   `CREATE INDEX IF NOT EXISTS idx_users_token ON users(ics_token)`,
 ];
 
-const LATEST_VERSION = 7;
+const LATEST_VERSION = 11;
 
 // ── legacy tables (databases created before schema v2) ─────────────────────
 export const LEGACY_COLUMNS: Record<string, string[]> = {
@@ -478,6 +478,26 @@ const rebuild = (table: string, definition: string) => {
 };
 
 export const MIGRATIONS: Migration[] = [
+  {
+    // Money in. المدفوع and المتبقي used to be a guess made from the status, so
+    // the shop could not say when a payment came in or how much of it. Every
+    // payment is now its own dated row and the two figures are its sum.
+    version: 11,
+    name: "invoice_payments",
+    statements: [
+      `CREATE TABLE IF NOT EXISTS invoice_payments (
+        id TEXT PRIMARY KEY,
+        invoice_id TEXT NOT NULL,
+        amount REAL NOT NULL,
+        paid_at TEXT NOT NULL,
+        method TEXT,
+        note TEXT,
+        created_by TEXT,
+        created_at TEXT NOT NULL
+      )`,
+      "CREATE INDEX IF NOT EXISTS idx_invoice_payments_invoice ON invoice_payments(invoice_id)",
+    ],
+  },
   {
     // Clothing shops count stock per size, not per item, and a sale line has to
     // say which size left the shelf.

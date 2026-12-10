@@ -9,7 +9,7 @@ import { downloadInvoicePdf } from "../pdf";
 import { describePrintFailure, openDrawer } from "../escpos";
 import { directPrintSupported, printReceipt } from "../receipt";
 
-const STATUS_TONE: Record<string, string> = { draft: "soft", sent: "warn", paid: "ok", void: "danger" };
+const STATUS_TONE: Record<string, string> = { draft: "soft", sent: "warn", partial: "warn", paid: "ok", void: "danger" };
 
 export default function Invoices({ id, till = false }: { id?: string; till?: boolean }) {
   const { t, locale, currency, boot, can, navigate } = useApp();
@@ -25,6 +25,11 @@ export default function Invoices({ id, till = false }: { id?: string; till?: boo
   const [drawerBusy, setDrawerBusy] = useState(false);
   const [contacts, setContacts] = useState<any[]>([]);
   const [products, setProducts] = useState<any[]>([]);
+  // Every payment the shop takes is its own dated row. The form starts on today
+  // with the balance as the placeholder, because that is the usual case: the
+  // customer pays what is left.
+  const [pay, setPay] = useState<any>({ amount: "", paid_at: isoDay(new Date()), method: "cash", note: "" });
+  const [payBusy, setPayBusy] = useState(false);
   // The till is this page now. It sends its own tax rate, and it is zero: the
   // shop is not charging tax and the receipt prints no tax line. The field stays
   // on the form so a taxed invoice is still possible, but it starts at zero
@@ -319,6 +324,49 @@ export default function Invoices({ id, till = false }: { id?: string; till?: boo
     window.open(`/print/invoice/${invoiceId}?format=${format}&auto=1`, "_blank", "width=900,height=1000");
   };
 
+  const reloadDetail = async (invoiceId: string) => {
+    const fresh = await api.get<any>(`/api/invoices/${invoiceId}`);
+    setDetail(fresh);
+    setData(await api.get<any>("/api/invoices"));
+    return fresh;
+  };
+
+  const addPayment = async () => {
+    if (!detail) return;
+    const amount = Number(pay.amount);
+    if (!Number.isFinite(amount) || amount <= 0) {
+      toast.push(t("invoices.amountRequired"), "error");
+      return;
+    }
+    setPayBusy(true);
+    try {
+      await api.post(`/api/invoices/${detail.invoice.id}/payments`, {
+        amount,
+        paid_at: pay.paid_at,
+        method: pay.method,
+        note: pay.note,
+      });
+      const fresh = await reloadDetail(detail.invoice.id);
+      setPay({ amount: "", paid_at: isoDay(new Date()), method: pay.method, note: "" });
+      toast.push(`${t("invoices.paymentSaved")} · ${t("invoices.remaining")}: ${money(fresh.due ?? 0, fresh.invoice.currency, locale)}`, "success");
+    } catch (e: any) {
+      toast.push(e.status === 403 ? t("error.forbidden") : t("error.generic"), "error");
+    } finally {
+      setPayBusy(false);
+    }
+  };
+
+  const removePayment = async (paymentId: string) => {
+    if (!detail) return;
+    try {
+      await api.del(`/api/invoices/${detail.invoice.id}/payments/${paymentId}`);
+      await reloadDetail(detail.invoice.id);
+      toast.push(t("invoices.paymentRemoved"), "success");
+    } catch (e: any) {
+      toast.push(e.status === 403 ? t("error.forbidden") : t("error.generic"), "error");
+    }
+  };
+
   if (id) {
     if (!detail) return <Spinner label={t("common.loading")} />;
     const { invoice, items, totals } = detail;
@@ -511,12 +559,94 @@ export default function Invoices({ id, till = false }: { id?: string; till?: boo
               <span>{t("common.total")}</span>
               <span>{money(totals.total, invoice.currency, locale)}</span>
             </div>
+            {Number(detail.paid || 0) > 0 ? (
+              <>
+                <div className="row">
+                  <span className="muted">{t("invoices.paidSoFar")}</span>
+                  <span>{money(detail.paid, invoice.currency, locale)}</span>
+                </div>
+                <div className="row">
+                  <span className="muted">{t("invoices.remaining")}</span>
+                  <span>{money(detail.due || 0, invoice.currency, locale)}</span>
+                </div>
+              </>
+            ) : null}
           </div>
 
           {invoice.notes ? (
             <div style={{ marginTop: 26, borderTop: "1px solid var(--line)", paddingTop: 14 }}>
               <div className="inv-label">{t("invoices.notes")}</div>
               <p className="small muted">{invoice.notes}</p>
+            </div>
+          ) : null}
+        </div>
+
+        <div className="card" style={{ marginTop: 14 }}>
+          <h3 style={{ margin: "0 0 4px", fontSize: 15 }}>{t("invoices.payments")}</h3>
+          <div className="small muted" style={{ marginBottom: 12 }}>
+            {t("invoices.paidSoFar")}: {money(detail.paid || 0, invoice.currency, locale)} ·{" "}
+            {t("invoices.remaining")}: {money(detail.due || 0, invoice.currency, locale)}
+          </div>
+          {(detail.payments || []).length === 0 ? (
+            <div className="small muted">{t("invoices.noPayments")}</div>
+          ) : (
+            <div style={{ display: "grid", gap: 6, marginBottom: 12 }}>
+              {(detail.payments || []).map((p: any) => (
+                <div key={p.id} style={{ display: "flex", alignItems: "center", gap: 10, borderTop: "1px solid var(--line)", paddingTop: 6 }}>
+                  <span style={{ minWidth: 96 }}>{fmtDate(String(p.paid_at).slice(0, 10), locale)}</span>
+                  <span className="muted small" style={{ minWidth: 60 }}>
+                    {t(`invoices.payMethod${String(p.method || "cash").charAt(0).toUpperCase()}${String(p.method || "cash").slice(1)}`)}
+                  </span>
+                  <span className="muted small" style={{ flex: 1 }}>{p.note || ""}</span>
+                  <strong>{money(p.amount, invoice.currency, locale)}</strong>
+                  {can("manage_finance") && invoice.status !== "void" ? (
+                    <ConfirmButton
+                      icon="trash"
+                      variant="ghost"
+                      title={t("invoices.paymentDeleteConfirm")}
+                      confirmLabel={t("invoices.paymentDelete")}
+                      cancelLabel={t("common.back")}
+                      onConfirm={() => removePayment(p.id)}
+                    >
+                      {t("invoices.paymentDelete")}
+                    </ConfirmButton>
+                  ) : null}
+                </div>
+              ))}
+            </div>
+          )}
+          {invoice.status !== "void" && can("manage_finance") ? (
+            <div style={{ display: "grid", gridTemplateColumns: "150px 170px 130px 1fr auto", gap: 10, alignItems: "end" }}>
+              <Field label={t("invoices.paymentAmount")}>
+                <Input
+                  type="number"
+                  step="0.01"
+                  min="0"
+                  value={pay.amount}
+                  placeholder={detail.due ? String(detail.due) : ""}
+                  onChange={(e) => setPay({ ...pay, amount: e.target.value })}
+                />
+              </Field>
+              <Field label={t("invoices.paymentDate")}>
+                <Input type="date" value={pay.paid_at} onChange={(e) => setPay({ ...pay, paid_at: e.target.value })} />
+              </Field>
+              <Field label={t("invoices.paymentMethod")}>
+                <Select
+                  value={pay.method}
+                  onChange={(e) => setPay({ ...pay, method: e.target.value })}
+                  options={[
+                    { value: "cash", label: t("invoices.payMethodCash") },
+                    { value: "card", label: t("invoices.payMethodCard") },
+                    { value: "other", label: t("invoices.payMethodOther") },
+                  ]}
+                />
+              </Field>
+              <Field label={t("invoices.paymentNote")}>
+                <Input value={pay.note} onChange={(e) => setPay({ ...pay, note: e.target.value })} />
+              </Field>
+              <Button icon="check" variant="primary" loading={payBusy} onClick={addPayment}>
+                {t("invoices.addPayment")}
+              </Button>
             </div>
           ) : null}
         </div>

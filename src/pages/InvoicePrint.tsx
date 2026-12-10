@@ -201,12 +201,16 @@ export default function InvoicePrint({ id }: { id: string }) {
   const receiptGross = Math.max(0, Number(totals.subtotal) || 0);
   const receiptNet = Math.max(0, receiptGross - storedDiscount);
   const receiptPaid = receiptNet + storedTax;
-  // What is recorded against the invoice is its status: the app keeps no
-  // separate payment rows, so an invoice that is not marked paid has nothing
-  // against it. A receipt that claims paid in full is the one a customer keeps
-  // and quotes back, so the paid line follows the status and the rest is due.
+  // The paid line is the money actually taken in, which is the sum of the dated
+  // payments on the invoice. An invoice marked paid before payments were
+  // recorded has no rows, and the server still reports its whole total as paid.
+  // A receipt that claims paid in full is the one a customer keeps and quotes
+  // back, so this number comes from the payments and never from the status alone.
   const isPaid = String(invoice.status || "") === "paid";
-  const receiptPaidAmount = isPaid ? receiptPaid : 0;
+  const receiptPaidAmount =
+    data.paid === undefined || data.paid === null
+      ? isPaid ? receiptPaid : 0
+      : Math.min(receiptPaid, Math.max(0, Number(data.paid) || 0));
   const receiptDue = Math.max(0, receiptPaid - receiptPaidAmount);
 
   // Chrome lists the label printer as "Barcode" on his machine, so the receipt

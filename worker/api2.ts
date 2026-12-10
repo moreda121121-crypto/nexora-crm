@@ -107,6 +107,32 @@ const invoiceTotals = (items: any[], taxRate: number, discount: number) => {
   return { subtotal, tax, total: subtotal - discount + tax };
 };
 
+// What an invoice has actually taken in. Payments are real rows now, but an
+// invoice marked paid before they existed has none: for that one the whole
+// total counts as collected, which is what its status has always said.
+const invoicePaid = (paymentsSum: number, status: string, total: number) =>
+  Number(paymentsSum) > 0 ? Number(paymentsSum) : String(status) === "paid" ? Number(total) : 0;
+
+// مسددة at zero balance, مسدد جزئي while money is in but a balance remains,
+// and back to مرسلة if every payment is removed again. A void invoice stays void.
+const paymentStatus = (paid: number, total: number, current: string) => {
+  if (current === "void") return current;
+  if (total > 0 && paid + 0.004 >= total) return "paid";
+  if (paid > 0.004) return "partial";
+  return current === "paid" || current === "partial" ? "sent" : current;
+};
+
+const invoiceMoney = async (env: Env, invoiceId: string) => {
+  const invoice = await one<any>(env, "SELECT id, number, status, tax_rate, discount, stock_moved_at FROM invoices WHERE id = ?", [invoiceId]);
+  if (!invoice) return null;
+  const items = await all<any>(env, "SELECT * FROM invoice_items WHERE invoice_id = ? ORDER BY position", [invoiceId]);
+  const totals = invoiceTotals(items, invoice.tax_rate, invoice.discount);
+  const sum = await one<any>(env, "SELECT COALESCE(SUM(amount),0) AS paid, COUNT(*) AS rows FROM invoice_payments WHERE invoice_id = ?", [invoiceId]);
+  const paid = invoicePaid(Number(sum?.paid || 0), String(invoice.status), totals.total);
+  const due = Math.max(0, Math.round((totals.total - paid) * 100) / 100);
+  return { invoice, totals, paid, due, rows: Number(sum?.rows || 0) };
+};
+
 export const routes2: Route[] = [
   // ── conversations ────────────────────────────────────────────────────────
   {
@@ -360,16 +386,19 @@ export const routes2: Route[] = [
     handler: async ({ env, user }) => {
       requireUser({ env, user } as Ctx);
       const rows = await all(env, `SELECT v.*, c.name AS contact_name, c.email AS contact_email, m.name AS company_name,
-          (SELECT COALESCE(SUM(qty * unit_price),0) FROM invoice_items i WHERE i.invoice_id = v.id) AS subtotal
+          (SELECT COALESCE(SUM(qty * unit_price),0) FROM invoice_items i WHERE i.invoice_id = v.id) AS subtotal,
+          (SELECT COALESCE(SUM(amount),0) FROM invoice_payments p WHERE p.invoice_id = v.id) AS payments_sum
         FROM invoices v LEFT JOIN contacts c ON c.id = v.contact_id LEFT JOIN companies m ON m.id = c.company_id
         WHERE v.deleted_at IS NULL ORDER BY v.issue_date DESC`);
       const withTotals = rows.map((r: any) => {
         const t = invoiceTotals([{ qty: 1, unit_price: r.subtotal }], r.tax_rate, r.discount);
-        return { ...r, total: t.total, tax: t.tax };
+        const paid = invoicePaid(Number(r.payments_sum || 0), String(r.status), t.total);
+        return { ...r, total: t.total, tax: t.tax, paid, due: Math.max(0, Math.round((t.total - paid) * 100) / 100) };
       });
       const counts = await one<any>(env, `SELECT COUNT(*) AS total,
           SUM(CASE WHEN status = 'draft' THEN 1 ELSE 0 END) AS draft,
           SUM(CASE WHEN status = 'sent' THEN 1 ELSE 0 END) AS sent,
+          SUM(CASE WHEN status = 'partial' THEN 1 ELSE 0 END) AS partial,
           SUM(CASE WHEN status = 'paid' THEN 1 ELSE 0 END) AS paid FROM invoices`);
       return json({ rows: withTotals, counts });
     },
@@ -388,7 +417,12 @@ export const routes2: Route[] = [
       const items = await all(env, "SELECT * FROM invoice_items WHERE invoice_id = ? ORDER BY position", [params.id]);
       const totals = invoiceTotals(items, invoice.tax_rate, invoice.discount);
       const settings = await getSettings(env);
-      return json({ invoice, items, totals, settings });
+      const payments = await all<any>(env, `SELECT p.*, u.name AS user_name FROM invoice_payments p
+          LEFT JOIN users u ON u.id = p.created_by
+        WHERE p.invoice_id = ? ORDER BY p.paid_at DESC, p.created_at DESC`, [params.id]);
+      const paidSum = payments.reduce((s, p) => s + Number(p.amount || 0), 0);
+      const paid = invoicePaid(paidSum, String(invoice.status), totals.total);
+      return json({ invoice, items, totals, settings, payments, paid, due: Math.max(0, Math.round((totals.total - paid) * 100) / 100) });
     },
   },
   {
@@ -544,6 +578,83 @@ export const routes2: Route[] = [
         { sql: "UPDATE invoices SET deleted_at = ?, deleted_by = ? WHERE id = ?", params: [nowIso(), user.id, params.id] },
       ]);
       return json({ ok: true });
+    },
+  },
+  {
+    // One payment, one dated row. The status follows the balance: مسددة when
+    // nothing is left, مسدد جزئي while something is, and back to مرسلة if the
+    // payments are removed. The first payment on a draft invoice is also the
+    // moment the sale really happened, so the stock moves then and only then.
+    method: "POST",
+    path: "/api/invoices/:id/payments",
+    handler: async ({ env, user, params, body }) => {
+      requireUser({ env, user } as Ctx);
+      if (!(await can(env, user, "manage_finance"))) return fail("forbidden", 403);
+      const invoice = await one<any>(env, "SELECT id, number, status, tax_rate, discount, stock_moved_at, issue_date FROM invoices WHERE id = ? AND deleted_at IS NULL", [params.id]);
+      if (!invoice) return fail("not_found", 404);
+      if (invoice.status === "void") return fail("invoice_void", 409);
+      const amount = Math.round(Number(body?.amount ?? 0) * 100) / 100;
+      if (!Number.isFinite(amount) || amount <= 0) return fail("amount_required", 422);
+      const paidAt = String(body?.paid_at || "").trim() || nowIso();
+      const method = ["cash", "card", "other"].includes(String(body?.method)) ? String(body.method) : "cash";
+      const payId = uid("pay");
+      const before = await invoiceMoney(env, params.id);
+      if (!before) return fail("not_found", 404);
+      const statements: Stmt[] = [{
+        sql: "INSERT INTO invoice_payments (id,invoice_id,amount,paid_at,method,note,created_by,created_at) VALUES (?,?,?,?,?,?,?,?)",
+        params: [payId, params.id, amount, paidAt, method, String(body?.note ?? ""), user.id, nowIso()],
+      }];
+      // An invoice that was marked paid before payments existed has no rows and
+      // already counts its whole total as collected. The first payment on one of
+      // those gets the rest recorded beside it, so the sums stay true instead of
+      // making a settled invoice look half paid. The note says it was carried in.
+      if (before.rows === 0 && String(invoice.status) === "paid" && amount < before.totals.total) {
+        statements.push({
+          sql: "INSERT INTO invoice_payments (id,invoice_id,amount,paid_at,method,note,created_by,created_at) VALUES (?,?,?,?,?,?,?,?)",
+          params: [uid("pay"), params.id, Math.round((before.totals.total - amount) * 100) / 100, paidAt, "other", "settled before payments were recorded", user.id, nowIso()],
+        });
+      }
+      await run(env, statements);
+      const after = await invoiceMoney(env, params.id);
+      if (!after) return fail("not_found", 404);
+      const status = paymentStatus(after.paid, after.totals.total, String(invoice.status));
+      if (status !== invoice.status) {
+        await exec(env, "UPDATE invoices SET status = ?, updated_at = ? WHERE id = ?", [status, nowIso(), params.id]);
+      }
+      if (!invoice.stock_moved_at && (status === "paid" || status === "partial")) {
+        const rows = await all<any>(env, "SELECT product_id, qty, variant FROM invoice_items WHERE invoice_id = ? AND product_id IS NOT NULL", [params.id]);
+        const moving = rows.filter((row) => Number(row.qty) > 0);
+        if (moving.length) {
+          const lines = moving.map((row) => ({ id: String(row.product_id), qty: Number(row.qty), variant: row.variant }));
+          await run(env, [
+            ...(await stockMoves(env, lines, -1)),
+            ...movementStmts(lines, -1, "invoice", params.id, user.id),
+            { sql: "UPDATE invoices SET stock_moved_at = ? WHERE id = ?", params: [nowIso(), params.id] },
+          ]);
+          await audit(env, user.id, "invoice.stock", "invoice", params.id, `${invoice.number}: ${moving.length} stock line(s) taken`);
+        }
+      }
+      await log(env, user.id, "invoice", `payment ${amount} on ${invoice.number}`, "invoice", params.id);
+      return json({ ok: true, id: payId, paid: after.paid, due: after.due, status });
+    },
+  },
+  {
+    method: "DELETE",
+    path: "/api/invoices/:id/payments/:paymentId",
+    handler: async ({ env, user, params }) => {
+      requireUser({ env, user } as Ctx);
+      if (!(await can(env, user, "manage_finance"))) return fail("forbidden", 403);
+      const invoice = await one<any>(env, "SELECT id, number, status FROM invoices WHERE id = ?", [params.id]);
+      if (!invoice) return fail("not_found", 404);
+      await exec(env, "DELETE FROM invoice_payments WHERE id = ? AND invoice_id = ?", [params.paymentId, params.id]);
+      const after = await invoiceMoney(env, params.id);
+      if (!after) return fail("not_found", 404);
+      const status = paymentStatus(after.paid, after.totals.total, String(invoice.status));
+      if (status !== invoice.status) {
+        await exec(env, "UPDATE invoices SET status = ?, updated_at = ? WHERE id = ?", [status, nowIso(), params.id]);
+      }
+      await log(env, user.id, "invoice", `payment removed from ${invoice.number}`, "invoice", params.id);
+      return json({ ok: true, paid: after.paid, due: after.due, status });
     },
   },
   // ── staff, teams, roles ──────────────────────────────────────────────────
