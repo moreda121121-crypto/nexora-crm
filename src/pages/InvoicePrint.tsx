@@ -165,9 +165,12 @@ export default function InvoicePrint({ id }: { id: string }) {
         .thermal .r-head, .thermal .r-nums { display: grid; grid-template-columns: 1fr 96px 52px 116px; }
         .thermal .r-head { font-size: 17px; letter-spacing: 0.03em; opacity: 0.7; padding-bottom: 9px; border-bottom: 1px solid #000; }
         .thermal .r-head span:not(:first-child), .thermal .r-nums span { text-align: end; }
-        .thermal .r-item { padding: 12px 0 10px; break-inside: avoid; }
-        .thermal .r-name { font-size: 20px; font-weight: 600; line-height: 1.5; overflow-wrap: anywhere; }
-        .thermal .r-nums { font-size: 18px; line-height: 1.6; }
+        /* One row per item: the name keeps the space the numbers do not need
+           and is cut with an ellipsis rather than pushing them out or wrapping. */
+        .thermal .r-item { display: grid; grid-template-columns: 1fr 96px 52px 116px; align-items: baseline; padding: 12px 0 0; break-inside: avoid; }
+        .thermal .r-name { font-size: 20px; font-weight: 600; line-height: 1.4; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+        .thermal .r-name.tight { font-size: 18px; }
+        .thermal .r-nums { display: contents; font-size: 18px; line-height: 1.4; }
         .thermal .r-nums span:first-child { grid-column: 2; }
         .thermal .r-totals { padding: 16px 0 6px; border-top: 1px solid #000; }
         .thermal .r-tgrid { display: grid; grid-template-columns: 1fr 1fr; gap: 0 24px; align-items: end; padding-bottom: 12px; }
@@ -380,7 +383,7 @@ export default function InvoicePrint({ id }: { id: string }) {
               <div className="r-items">
                 {items.map((it: any) => (
                   <div key={it.id} className="r-item">
-                    <div className="r-name">
+                    <div className={`r-name${(locale === "ar" && it.description_ar ? it.description_ar : it.description).length > 26 ? " tight" : ""}`}>
                       {locale === "ar" && it.description_ar ? it.description_ar : it.description}
                       {it.variant ? ` · ${it.variant}` : ""}
                     </div>
