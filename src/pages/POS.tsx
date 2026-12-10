@@ -445,9 +445,22 @@ export default function POS() {
           {lastSale.printed ? (
             <p className="small">{t("pos.printed")}</p>
           ) : (
-            <p className="small pos-short">
-              {lastSale.printError === "unsupported" ? t("print.unsupported") : lastSale.printError === "busy" ? t("print.busy") : t("print.maybe")}
-            </p>
+            <>
+              <p className="small pos-short">
+                {lastSale.printError === "unsupported" ? t("print.unsupported") : lastSale.printError === "busy" ? t("print.busy") : t("print.maybe")}
+              </p>
+              {/* The direct job did not reach the printer, so the sale still gets a
+                  receipt: the 80 mm page opens in its own window and prints from
+                  there, which is the route that works while Windows holds the port. */}
+              <Button
+                variant="primary"
+                onClick={() =>
+                  window.open(`/print/invoice/${lastSale.data.invoice.id}?format=thermal&auto=1`, "_blank", "width=900,height=1000")
+                }
+              >
+                {t("invoices.printViaPage")}
+              </Button>
+            </>
           )}
           {lastSale.short.length ? (
             <div className="pos-short">

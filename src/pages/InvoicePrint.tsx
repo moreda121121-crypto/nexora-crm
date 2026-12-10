@@ -106,6 +106,16 @@ export default function InvoicePrint({ id }: { id: string }) {
 
   const totalQty = items.reduce((s: number, i: any) => s + Number(i.qty), 0);
 
+  // Totals are decided from the stored numbers, not from the stored grand total.
+  // الصافي is الاجمالي minus the discount, so an old invoice that still carries
+  // 14% tax can never print a net larger than its gross: the tax, when it is
+  // stored, sits on its own line between the net and what was paid.
+  const storedDiscount = Math.max(0, Number(invoice.discount) || 0);
+  const storedTax = Math.max(0, Number(totals.tax) || 0);
+  const receiptGross = Math.max(0, Number(totals.subtotal) || 0);
+  const receiptNet = Math.max(0, receiptGross - storedDiscount);
+  const receiptPaid = receiptNet + storedTax;
+
   // Chrome lists the label printer as "Barcode" on his machine, so the receipt
   // page says out loud which printer that one is, using the model recorded for
   // labels rather than a name typed into the hint.
@@ -343,12 +353,12 @@ export default function InvoicePrint({ id }: { id: string }) {
 
               <div style={{ display: "flex", justifyContent: "flex-end", marginTop: 14 }}>
                 <div style={{ width: 260, fontSize: 11, display: "flex", flexDirection: "column", gap: 6 }}>
-                  <Row label={t("common.subtotal")} value={money(totals.subtotal, cur, locale)} />
-                  {Number(invoice.discount) > 0 ? (
-                    <Row label={t("common.discount")} value={`-${money(invoice.discount, cur, locale)}`} />
+                  <Row label={t("common.subtotal")} value={money(receiptGross, cur, locale)} />
+                  {storedDiscount > 0 ? (
+                    <Row label={t("common.discount")} value={`-${money(storedDiscount, cur, locale)}`} />
                   ) : null}
-                  {Number(totals.tax) > 0 ? (
-                    <Row label={`${t("common.tax")} (${invoice.tax_rate}%)`} value={money(totals.tax, cur, locale)} />
+                  {storedTax > 0 ? (
+                    <Row label={`${t("common.tax")} (${invoice.tax_rate}%)`} value={money(storedTax, cur, locale)} />
                   ) : null}
                   <div
                     style={{
@@ -362,7 +372,7 @@ export default function InvoicePrint({ id }: { id: string }) {
                     }}
                   >
                     <span>{t("common.total")}</span>
-                    <span>{money(totals.total, cur, locale)}</span>
+                    <span>{money(receiptPaid, cur, locale)}</span>
                   </div>
                 </div>
               </div>
@@ -430,22 +440,22 @@ export default function InvoicePrint({ id }: { id: string }) {
                 <div className="r-tgrid">
                   <div className="r-tcell">
                     <span className="r-tlabel">{t("receipt.net")}</span>
-                    <strong className="r-tbig">{money(totals.total, cur, locale)}</strong>
+                    <strong className="r-tbig">{money(receiptNet, cur, locale)}</strong>
                   </div>
                   <div className="r-tcell end">
                     <span className="r-tlabel">{t("receipt.gross")}</span>
-                    <strong className="r-tmid">{money(totals.subtotal, cur, locale)}</strong>
+                    <strong className="r-tmid">{money(receiptGross, cur, locale)}</strong>
                   </div>
                 </div>
-                {Number(totals.tax) > 0 ? (
+                {storedTax > 0 ? (
                   <div className="r-tline">
                     <span>{t("common.tax")} ({invoice.tax_rate}%)</span>
-                    <strong>{money(totals.tax, cur, locale)}</strong>
+                    <strong>{money(storedTax, cur, locale)}</strong>
                   </div>
                 ) : null}
                 <div className="r-tline">
                   <span>{t("receipt.paid")}</span>
-                  <strong>{money(totals.total, cur, locale)}</strong>
+                  <strong>{money(receiptPaid, cur, locale)}</strong>
                 </div>
                 <div className="r-tgrid2">
                   <div className="r-tline">
@@ -454,7 +464,7 @@ export default function InvoicePrint({ id }: { id: string }) {
                   </div>
                   <div className="r-tline">
                     <span>{t("receipt.discount")}</span>
-                    <strong>{money(Number(invoice.discount) || 0, cur, locale)}</strong>
+                    <strong>{money(storedDiscount, cur, locale)}</strong>
                   </div>
                 </div>
               </div>

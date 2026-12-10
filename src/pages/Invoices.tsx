@@ -193,6 +193,17 @@ export default function Invoices({ id }: { id?: string }) {
     }
   };
 
+  const zeroTax = async (invoiceId: string) => {
+    try {
+      await api.patch(`/api/invoices/${invoiceId}`, { tax_rate: 0 });
+      toast.push(t("invoices.zeroTaxDone"));
+      await load();
+      setDetail(await api.get<any>(`/api/invoices/${invoiceId}`));
+    } catch (e: any) {
+      toast.push(e.status === 403 ? t("error.forbidden") : t("error.generic"), "error");
+    }
+  };
+
   const voidInvoice = async (invoiceId: string) => {
     try {
       await api.patch(`/api/invoices/${invoiceId}`, { status: "void" });
@@ -275,6 +286,20 @@ export default function Invoices({ id }: { id?: string }) {
                   {t("invoices.openDrawer")}
                 </Button>
               </>
+            ) : null}
+            {/* An invoice created under the old 14% default keeps that rate until
+                someone says so. This is the one-action way to clear it. */}
+            {Number(invoice.tax_rate) > 0 && can("manage_finance") ? (
+              <ConfirmButton
+                icon="edit"
+                variant="ghost"
+                title={t("invoices.zeroTaxConfirm")}
+                confirmLabel={t("invoices.zeroTax")}
+                cancelLabel={t("common.back")}
+                onConfirm={() => zeroTax(invoice.id)}
+              >
+                {t("invoices.zeroTax")}
+              </ConfirmButton>
             ) : null}
             {invoice.status !== "void" && can("manage_finance") ? (
               <ConfirmButton
