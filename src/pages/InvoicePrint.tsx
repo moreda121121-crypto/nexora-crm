@@ -47,6 +47,15 @@ export default function InvoicePrint({ id }: { id: string }) {
   // Printing waits for the Arabic face and for the measurement, then prints. The
   // page box is written before the dialog opens, so a slow font can never leave
   // the receipt on an auto-sized page.
+  // An image that has not decoded yet reports no height, and the one measurement
+  // that decides the paper height would come out short - the slip then cuts off
+  // the totals and the footer. Wait for the images (the logo, mostly) first.
+  const imagesReady = async () => {
+    const pending = Array.from(document.images).map((img) =>
+      img.complete ? Promise.resolve() : img.decode().catch(() => {})
+    );
+    await Promise.race([Promise.all(pending), new Promise((r) => setTimeout(r, 2000))]);
+  };
   const printWhenReady = async () => {
     try {
       await Promise.race([
@@ -57,6 +66,7 @@ export default function InvoicePrint({ id }: { id: string }) {
       /* a missing font API is not a reason to skip the dialog */
     }
     const settle = () => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+    await imagesReady();
     await settle();
     const node = sheetRef.current;
     if (node) {
@@ -99,6 +109,7 @@ export default function InvoicePrint({ id }: { id: string }) {
       setPageHeightMm(Math.max(40, Math.ceil((px * PRINT_SCALE * 25.4) / 96)));
     };
     const frame = window.requestAnimationFrame(measure);
+    void imagesReady().then(() => window.requestAnimationFrame(measure));
     (document as any).fonts?.ready?.then(() => window.requestAnimationFrame(measure)).catch(() => {});
     return () => window.cancelAnimationFrame(frame);
   }, [data, format, locale]);
@@ -233,7 +244,7 @@ export default function InvoicePrint({ id }: { id: string }) {
            true one-dot hairline. It is only scaled at print time (see below). */
         .thermal .sheet { width: 576px; padding: 0 24px; box-sizing: border-box; font-family: "Cairo", "Noto Kufi Arabic", "Segoe UI", Tahoma, Arial, sans-serif; color: #000; background: #fff; }
         .thermal .r-header { text-align: center; padding: 10px 0 6px; }
-        .thermal .r-logo-img { width: 384px; height: auto; display: block; margin: 0 auto 8px; }
+        .thermal .r-logo-img { width: 384px; height: 384px; display: block; margin: 0 auto 8px; }
         .thermal .r-title { font-size: 42px; font-weight: 800; line-height: 1.12; }
         .thermal .r-title-en { font-size: 13px; font-weight: 600; letter-spacing: 0.32em; text-transform: uppercase; margin-top: 8px; }
         .thermal .r-rule { border-top: 1px solid #000; }
