@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from "react";
 import { api, fmtDate, isoDay, money } from "../api";
 import { useApp } from "../App";
-import { Button, EmptyState, Field, Icon, Input, Logo, Modal, Pill, Select, Spinner, Textarea, useToast } from "../ui";
+import { Button, ConfirmButton, EmptyState, Field, Icon, Input, Logo, Modal, Pill, Select, Spinner, Textarea, useToast } from "../ui";
 import Attachments from "../Attachments";
 import { downloadInvoicePdf } from "../pdf";
 
@@ -135,6 +135,28 @@ export default function Invoices({ id }: { id?: string }) {
     }
   };
 
+  const voidInvoice = async (invoiceId: string) => {
+    try {
+      await api.patch(`/api/invoices/${invoiceId}`, { status: "void" });
+      toast.push(t("invoices.voided"));
+      await load();
+      setDetail(await api.get<any>(`/api/invoices/${invoiceId}`));
+    } catch (e: any) {
+      toast.push(e.status === 403 ? t("error.forbidden") : t("error.generic"), "error");
+    }
+  };
+
+  const removeInvoice = async (invoiceId: string) => {
+    try {
+      await api.del(`/api/invoices/${invoiceId}`);
+      toast.push(t("invoices.deleted"));
+      navigate("/invoices");
+      await load();
+    } catch (e: any) {
+      toast.push(e.status === 403 ? t("error.forbidden") : t("error.generic"), "error");
+    }
+  };
+
   const print = (invoiceId: string, format: "a4" | "thermal") => {
     window.open(`/print/invoice/${invoiceId}?format=${format}&auto=1`, "_blank", "width=900,height=1000");
   };
@@ -186,6 +208,30 @@ export default function Invoices({ id }: { id?: string }) {
             <Button icon="printer" variant="primary" onClick={() => print(invoice.id, "thermal")}>
               {t("invoices.printThermal")}
             </Button>
+            {invoice.status !== "void" && can("manage_finance") ? (
+              <ConfirmButton
+                icon="close"
+                variant="ghost"
+                title={t("invoices.voidConfirm")}
+                confirmLabel={t("invoices.invoiceVoid")}
+                cancelLabel={t("common.cancel")}
+                onConfirm={() => voidInvoice(invoice.id)}
+              >
+                {t("invoices.invoiceVoid")}
+              </ConfirmButton>
+            ) : null}
+            {can("delete_records") ? (
+              <ConfirmButton
+                icon="trash"
+                variant="ghost"
+                title={t("invoices.deleteConfirm")}
+                confirmLabel={t("invoices.invoiceDelete")}
+                cancelLabel={t("common.cancel")}
+                onConfirm={() => removeInvoice(invoice.id)}
+              >
+                {t("invoices.invoiceDelete")}
+              </ConfirmButton>
+            ) : null}
           </div>
         </div>
 
