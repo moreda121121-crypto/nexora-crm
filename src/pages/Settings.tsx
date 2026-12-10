@@ -342,6 +342,71 @@ export default function Settings() {
         <div className="card">
           <div className="card-head">
             <div>
+              <h3>{t("settings.receiptTitle")}</h3>
+              <p className="small muted">{t("settings.receiptHint")}</p>
+            </div>
+          </div>
+          <div className="form-grid">
+            <Field label={t("settings.receiptLogo")} hint={t("settings.receiptLogoHint")} className="span-2">
+              <div className="row" style={{ gap: 8, alignItems: "center" }}>
+                {settings.receipt_logo ? (
+                  <img src={settings.receipt_logo} alt="" style={{ height: 40, maxWidth: 120, objectFit: "contain", border: "1px solid var(--line)", borderRadius: 8, background: "#fff" }} />
+                ) : null}
+                <input
+                  type="file"
+                  accept="image/*"
+                  disabled={!editable}
+                  onChange={async (e) => {
+                    const file = e.target.files?.[0];
+                    if (!file) return;
+                    if (file.size > 200 * 1024) {
+                      toast.push(t("settings.receiptLogoTooBig"), "error");
+                      return;
+                    }
+                    const reader = new FileReader();
+                    reader.onload = () => setSettings({ ...settings, receipt_logo: String(reader.result || "") });
+                    reader.readAsDataURL(file);
+                  }}
+                />
+                {settings.receipt_logo ? (
+                  <Button size="sm" variant="ghost" icon="trash" onClick={() => setSettings({ ...settings, receipt_logo: "" })}>
+                    {t("settings.receiptLogoClear")}
+                  </Button>
+                ) : null}
+              </div>
+            </Field>
+            <Field label={t("settings.receiptTitleAr")}>
+              <Input value={settings.receipt_title_ar ?? "شركة عمر افندي"} disabled={!editable} onChange={(e) => setSettings({ ...settings, receipt_title_ar: e.target.value })} />
+            </Field>
+            <Field label={t("settings.receiptTitleEn")}>
+              <Input value={settings.receipt_title_en ?? "OMAR EFFENDI QUALITY WAY"} disabled={!editable} dir="ltr" onChange={(e) => setSettings({ ...settings, receipt_title_en: e.target.value })} />
+            </Field>
+            <Field label={t("settings.receiptCashier")}>
+              <Input value={settings.receipt_cashier || ""} disabled={!editable} onChange={(e) => setSettings({ ...settings, receipt_cashier: e.target.value })} />
+            </Field>
+            <Field label={t("settings.receiptShift")}>
+              <Input value={settings.receipt_shift || "1"} disabled={!editable} onChange={(e) => setSettings({ ...settings, receipt_shift: e.target.value })} />
+            </Field>
+            <Field label={t("settings.receiptShop")}>
+              <Input value={settings.receipt_shop || ""} disabled={!editable} onChange={(e) => setSettings({ ...settings, receipt_shop: e.target.value })} />
+            </Field>
+            <Field label={t("settings.receiptPhone")}>
+              <Input value={settings.receipt_phone || ""} disabled={!editable} dir="ltr" onChange={(e) => setSettings({ ...settings, receipt_phone: e.target.value })} />
+            </Field>
+            <Field label={t("settings.receiptFooter")} className="span-2">
+              <Textarea
+                rows={3}
+                value={settings.receipt_footer ?? "دروج الاول: شارع مؤسسة الزكاة امام كوبري ابروج\nDokkan Adam 01119072247"}
+                disabled={!editable}
+                onChange={(e) => setSettings({ ...settings, receipt_footer: e.target.value })}
+              />
+            </Field>
+          </div>
+        </div>
+
+        <div className="card">
+          <div className="card-head">
+            <div>
               <div className="card-title">{t("settings.integrations")}</div>
               <div className="card-sub">{t("settings.integrationsHint")}</div>
             </div>

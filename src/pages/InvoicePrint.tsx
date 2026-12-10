@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { api, fmtDate, money } from "../api";
 import type { Locale } from "../i18n";
 import { translate } from "../i18n";
@@ -7,8 +7,12 @@ const A4_CSS = `
 @page { size: A4; margin: 14mm 14mm 16mm; }
 `;
 
-const THERMAL_CSS = `
-@page { size: 80mm auto; margin: 4mm 4mm; }
+// The receipt page is measured and the paper height is set to that measurement.
+// With "auto" the browser uses whatever paper the chosen printer has, so a
+// printer set up for 80 x 50 labels cuts the receipt after the header: only the
+// top of the receipt comes out.
+const thermalCss = (heightMm: number) => `
+@page { size: 80mm ${heightMm ? `${heightMm}mm` : "auto"}; margin: 4mm 4mm; }
 `;
 
 export default function InvoicePrint({ id }: { id: string }) {
@@ -18,6 +22,8 @@ export default function InvoicePrint({ id }: { id: string }) {
   const [format, setFormat] = useState<"a4" | "thermal">((params.get("format") as any) || "a4");
   const [data, setData] = useState<any>(null);
   const [error, setError] = useState("");
+  const [pageHeightMm, setPageHeightMm] = useState(0);
+  const sheetRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
     api
@@ -31,11 +37,31 @@ export default function InvoicePrint({ id }: { id: string }) {
       .catch(() => setError("not found"));
   }, [id]);
 
+  // Measure the rendered receipt so the page box matches it exactly.
+  useEffect(() => {
+    if (!data || format !== "thermal") return;
+    const frame = window.requestAnimationFrame(() => {
+      const node = sheetRef.current;
+      if (!node) return;
+      const px = node.getBoundingClientRect().height;
+      setPageHeightMm(Math.max(40, Math.ceil((px * 25.4) / 96) + 8));
+    });
+    return () => window.cancelAnimationFrame(frame);
+  }, [data, format, locale]);
+
   useEffect(() => {
     document.documentElement.dir = locale === "ar" ? "rtl" : "ltr";
     document.documentElement.lang = locale;
   }, [locale]);
 
+  if (!id) {
+    return (
+      <div style={{ padding: 40, fontFamily: "system-ui, sans-serif", textAlign: "center" }}>
+        <div style={{ fontSize: 18, fontWeight: 700, marginBottom: 8 }}>{t("invoices.pickFirst")}</div>
+        <a href="/invoices" style={{ color: "#4C1D95" }}>{t("nav.invoices")}</a>
+      </div>
+    );
+  }
   if (error) return <div style={{ padding: 40 }}>404</div>;
   if (!data) return <div style={{ padding: 40 }}>{t("common.loading")}</div>;
 
@@ -44,6 +70,30 @@ export default function InvoicePrint({ id }: { id: string }) {
 
   const totalQty = items.reduce((s: number, i: any) => s + Number(i.qty), 0);
 
+  // Everything on the receipt header and footer is a setting with a default, so
+  // the shop can change its logo, branches and phone without a rebuild.
+  const receiptLogo = String(settings.receipt_logo || "");
+  const receiptCashier = String(settings.receipt_cashier || settings.workspace_name || "");
+  const receiptShift = String(settings.receipt_shift || "1");
+  const receiptTitleAr = String(settings.receipt_title_ar || "شركة عمر افندي");
+  const receiptTitleEn = String(settings.receipt_title_en ?? "OMAR EFFENDI QUALITY WAY");
+  const receiptShop = String(settings.receipt_shop || receiptTitleAr);
+  const receiptPhone = String(settings.receipt_phone || "");
+  const receiptFooterLines = String(
+    settings.receipt_footer ||
+      "دروج الاول: شارع مؤسسة الزكاة امام كوبري ابروج\nDokkan Adam 01119072247"
+  )
+    .split("\n")
+    .map((line) => line.trim())
+    .filter(Boolean);
+  const receiptStamp = (() => {
+    const source = String(invoice.created_at || invoice.issue_date || "");
+    const date = new Date(source);
+    if (Number.isNaN(date.getTime())) return fmtDate(invoice.issue_date, locale);
+    const pad = (n: number) => String(n).padStart(2, "0");
+    return `${pad(date.getDate())}/${pad(date.getMonth() + 1)}/${date.getFullYear()} ${pad(date.getHours())}:${pad(date.getMinutes())}`;
+  })();
+
   const go = (fmt: "a4" | "thermal") => {
     setFormat(fmt);
     window.setTimeout(() => window.print(), 200);
@@ -51,7 +101,7 @@ export default function InvoicePrint({ id }: { id: string }) {
 
   return (
     <>
-      <style>{`${format === "a4" ? A4_CSS : THERMAL_CSS}
+      <style>{`${format === "a4" ? A4_CSS : thermalCss(pageHeightMm)}
         @media print {
           .no-print { display: none !important; }
           body { background: #fff !important; margin: 0; }
@@ -62,7 +112,24 @@ export default function InvoicePrint({ id }: { id: string }) {
         .print-toolbar { position: sticky; top: 0; z-index: 5; }
         .sheet { background: #fff; }
         .a4 .sheet { width: 210mm; min-height: 297mm; padding: 0; }
-        .thermal .sheet { width: 80mm; padding: 0; font-family: ui-monospace, "SF Mono", Menlo, monospace; font-size: 10.5px; }
+        .thermal .sheet { width: 80mm; padding: 0; font-family: "Segoe UI", Arial, sans-serif; font-size: 10.5px; color: #000; }
+        .thermal .r-header { text-align: center; padding: 2px 0 6px; }
+        .thermal .r-logo-img { max-width: 46mm; max-height: 18mm; object-fit: contain; display: block; margin: 0 auto 3px; }
+        .thermal .r-title { font-size: 15px; font-weight: 800; letter-spacing: 0.01em; }
+        .thermal .r-title-en { font-size: 8.5px; letter-spacing: 0.08em; text-transform: uppercase; margin-top: 1px; }
+        .thermal .r-rule { border-top: 1px dashed #000; margin: 4px 0; }
+        .thermal .r-meta { font-size: 10px; line-height: 1.6; }
+        .thermal .r-split { display: flex; justify-content: space-between; gap: 6px; }
+        .thermal .r-head, .thermal .r-nums { display: grid; grid-template-columns: 1fr 17mm 10mm 20mm; gap: 1mm; font-size: 9.5px; }
+        .thermal .r-head { font-weight: 700; border-bottom: 1px solid #000; padding-bottom: 2px; }
+        .thermal .r-head span:not(:first-child), .thermal .r-nums span { text-align: end; }
+        .thermal .r-item { padding: 3px 0; break-inside: avoid; }
+        .thermal .r-name { font-size: 10.5px; line-height: 1.35; overflow-wrap: anywhere; }
+        .thermal .r-totals { font-size: 10px; }
+        .thermal .r-tline { display: flex; justify-content: space-between; gap: 6px; line-height: 1.7; }
+        .thermal .r-footer { text-align: center; font-size: 9px; line-height: 1.55; padding-top: 2px; }
+        .thermal .r-shop { font-weight: 700; font-size: 11px; margin-top: 3px; }
+        .thermal .r-phone { font-size: 10px; }
       `}</style>
 
       <div className={`print-page ${format}`}>
@@ -80,6 +147,9 @@ export default function InvoicePrint({ id }: { id: string }) {
           </div>
         </div>
 
+        {format === "thermal" ? (
+          <div className="no-print small muted" style={{ padding: "8px 14px" }}>{t("invoices.thermalHint")}</div>
+        ) : null}
         <div className="print-stage">
           {format === "a4" ? (
             <div className="sheet a4-sheet">
@@ -221,54 +291,64 @@ export default function InvoicePrint({ id }: { id: string }) {
               <div style={{ marginTop: 30, fontSize: 9.5, color: "#918ba1", textAlign: "center" }}>{t("invoices.thanks")}</div>
             </div>
           ) : (
-            <div className="sheet thermal-sheet">
-              <div style={{ textAlign: "center", paddingBottom: 8, borderBottom: "1px dashed #151220" }}>
-                <div style={{ fontSize: 13, letterSpacing: "0.2em", fontWeight: 700 }}>NEXORA</div>
-                <div style={{ fontSize: 8.5, color: "#555" }}>{settings.workspace_name}</div>
-                <div style={{ fontSize: 8.5, color: "#555" }}>
-                  Cairo, Egypt · <span dir="ltr">{settings.storefront_whatsapp}</span>
+            <div className="sheet thermal-sheet" ref={sheetRef}>
+              <div className="r-header">
+                {receiptLogo ? <img className="r-logo-img" src={receiptLogo} alt="" /> : null}
+                <div className="r-title">{receiptTitleAr}</div>
+                {receiptTitleEn ? <div className="r-title-en">{receiptTitleEn}</div> : null}
+              </div>
+              <div className="r-rule" />
+              <div className="r-meta">
+                <div>{t("receipt.date")}: {receiptStamp}</div>
+                <div>{t("receipt.cashier")}: {receiptCashier}</div>
+                <div className="r-split">
+                  <span>{t("receipt.shift")}: {receiptShift}</span>
+                  <span>{t("receipt.bon")}: {invoice.number}</span>
                 </div>
               </div>
-              <div style={{ padding: "6px 0", borderBottom: "1px dashed #151220", fontSize: 9.5, lineHeight: 1.6 }}>
-                <div style={{ display: "flex", justifyContent: "space-between" }}>
-                  <span>{invoice.number}</span>
-                  <span>{fmtDate(invoice.issue_date, locale, { day: "2-digit", month: "2-digit", year: "numeric" })}</span>
-                </div>
-                <div>{invoice.contact_name}</div>
-                {invoice.company_name ? <div>{invoice.company_name}</div> : null}
+              <div className="r-rule" />
+              <div className="r-head">
+                <span>{t("receipt.item")}</span>
+                <span>{t("receipt.price")}</span>
+                <span>{t("receipt.qty")}</span>
+                <span>{t("receipt.line")}</span>
               </div>
-              <div style={{ padding: "6px 0", borderBottom: "1px dashed #151220" }}>
+              <div className="r-items">
                 {items.map((it: any) => (
-                  <div key={it.id} style={{ marginBottom: 4 }}>
-                    <div style={{ lineHeight: 1.35 }}>
+                  <div key={it.id} className="r-item">
+                    <div className="r-name">
                       {locale === "ar" && it.description_ar ? it.description_ar : it.description}
                       {it.variant ? ` · ${it.variant}` : ""}
                     </div>
-                    <div style={{ display: "flex", justifyContent: "space-between", fontSize: 9 }}>
-                      <span>
-                        {it.qty} × {money(it.unit_price, cur, locale)}
-                      </span>
+                    <div className="r-nums">
+                      <span>{money(it.unit_price, cur, locale)}</span>
+                      <span>{it.qty}</span>
                       <span>{money(it.qty * it.unit_price, cur, locale)}</span>
                     </div>
                   </div>
                 ))}
               </div>
-              <div style={{ padding: "6px 0", fontSize: 9.5 }}>
-                <Line label={t("common.subtotal")} value={money(totals.subtotal, cur, locale)} />
-                {Number(invoice.discount) > 0 ? <Line label={t("common.discount")} value={`-${money(invoice.discount, cur, locale)}`} /> : null}
-                <Line label={`${t("common.tax")} ${invoice.tax_rate}%`} value={money(totals.tax, cur, locale)} />
-                <div style={{ display: "flex", justifyContent: "space-between", fontSize: 12, fontWeight: 700, marginTop: 5, borderTop: "1px dashed #151220", paddingTop: 5 }}>
-                  <span>{t("common.total")}</span>
-                  <span>{money(totals.total, cur, locale)}</span>
+              <div className="r-rule" />
+              <div className="r-totals">
+                <div className="r-tline">
+                  <span>{t("receipt.net")}: <strong>{money(totals.subtotal, cur, locale)}</strong></span>
+                  <span>{t("receipt.gross")}: <strong>{money(totals.total, cur, locale)}</strong></span>
                 </div>
-                <div style={{ marginTop: 4, fontSize: 8.5, color: "#555" }}>
-                  {totalQty} {t("storefront.items")}
+                <div className="r-tline">
+                  <span>{t("receipt.paid")}: <strong>{money(totals.total, cur, locale)}</strong></span>
+                </div>
+                <div className="r-tline">
+                  <span>{t("receipt.due")}: <strong>{money(0, cur, locale)}</strong></span>
+                  <span>{t("receipt.discount")}: <strong>{money(Number(invoice.discount) || 0, cur, locale)}</strong></span>
                 </div>
               </div>
-              <div style={{ textAlign: "center", paddingTop: 8, borderTop: "1px dashed #151220", fontSize: 8.5, color: "#555" }}>
-                {t("invoices.thanks")}
-                <br />
-                NEXORA · CRM
+              <div className="r-rule" />
+              <div className="r-footer">
+                {receiptFooterLines.map((line: string, index: number) => (
+                  <div key={index}>{line}</div>
+                ))}
+                <div className="r-shop">{receiptShop}</div>
+                {receiptPhone ? <div className="r-phone" dir="ltr">{receiptPhone}</div> : null}
               </div>
             </div>
           )}

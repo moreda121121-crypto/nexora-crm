@@ -683,6 +683,7 @@ export const routes2: Route[] = [
         "workspace_name", "workspace_plan", "currency", "timezone", "default_locale",
         "storefront_name", "storefront_tagline", "storefront_accent", "storefront_whatsapp",
         "storefront_currency", "storefront_products", "virustotal_key", "audit_retention_days",
+        "receipt_logo", "receipt_cashier", "receipt_shift", "receipt_footer", "receipt_shop", "receipt_phone",
       ];
       const statements: Stmt[] = [];
       for (const key of allowed) {
