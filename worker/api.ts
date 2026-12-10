@@ -558,6 +558,23 @@ export const routes: Route[] = [
     handler: async ({ env, user, body, params }) => {
       requireUser({ env, user } as Ctx);
       if (!(await can(env, user, "edit_records"))) return fail("forbidden", 403);
+      // The company field on the edit form sends a name, not an id: resolve it
+      // the same way create does so editing it actually sticks.
+      if (body && body.company_name !== undefined && body.company_id === undefined) {
+        const cname = String(body.company_name || "").trim();
+        if (!cname) body.company_id = null;
+        else {
+          const existing = await one<any>(env, "SELECT id FROM companies WHERE lower(name) = lower(?)", [cname]);
+          if (existing) body.company_id = existing.id;
+          else {
+            const cid = uid("cmp");
+            await exec(env, "INSERT INTO companies (id,name,industry,city,country,owner_id,created_at,is_demo) VALUES (?,?,?,?,?,?,?,0)", [
+              cid, cname, "", "", "Egypt", user.id, nowIso(),
+            ]);
+            body.company_id = cid;
+          }
+        }
+      }
       const allowed = ["name", "name_ar", "title", "title_ar", "company_id", "email", "phone", "relationship", "owner_id", "source", "tags", "notes"];
       const fields: string[] = [];
       const values: unknown[] = [];

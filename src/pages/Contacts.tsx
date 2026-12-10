@@ -493,45 +493,71 @@ export default function Contacts() {
         }
       >
         <div className="form-grid">
+          {/* He adds contacts at the counter, so a new one is a name and a phone
+              number and nothing else. Everything else stays on the record and
+              comes back when the contact is opened for editing. */}
           <Field label={t("contacts.fullName")}>
-            <Input value={form.name || ""} onChange={(e) => setForm({ ...form, name: e.target.value })} autoFocus />
+            <Input
+              value={form.name || ""}
+              onChange={(e) => setForm({ ...form, name: e.target.value })}
+              onKeyDown={(e) => {
+                if (e.key === "Enter" && !editing?.id) save();
+              }}
+              autoFocus
+            />
           </Field>
-          <Field label={t("contacts.jobTitle")}>
-            <Input value={form.title || ""} onChange={(e) => setForm({ ...form, title: e.target.value })} />
-          </Field>
-          <Field label={t("common.company")}>
-            <Input value={form.company_name || ""} onChange={(e) => setForm({ ...form, company_name: e.target.value })} placeholder="Nile Commerce" />
-          </Field>
-          <Field label={t("common.email")}>
-            <Input type="email" value={form.email || ""} onChange={(e) => setForm({ ...form, email: e.target.value })} />
-          </Field>
+          {editing?.id ? (
+            <Field label={t("contacts.jobTitle")}>
+              <Input value={form.title || ""} onChange={(e) => setForm({ ...form, title: e.target.value })} />
+            </Field>
+          ) : null}
+          {editing?.id ? (
+            <Field label={t("common.company")}>
+              <Input value={form.company_name || ""} onChange={(e) => setForm({ ...form, company_name: e.target.value })} placeholder="Nile Commerce" />
+            </Field>
+          ) : null}
+          {editing?.id ? (
+            <Field label={t("common.email")}>
+              <Input type="email" value={form.email || ""} onChange={(e) => setForm({ ...form, email: e.target.value })} />
+            </Field>
+          ) : null}
           <Field label={t("common.phone")}>
-            <Input value={form.phone || ""} onChange={(e) => setForm({ ...form, phone: e.target.value })} />
-          </Field>
-          <Field label={t("common.relationship")}>
-            <Select
-              value={form.relationship || "prospect"}
-              onChange={(e) => setForm({ ...form, relationship: e.target.value })}
-              options={[
-                { value: "prospect", label: t("relationship.prospect") },
-                { value: "customer", label: t("relationship.customer") },
-                { value: "partner", label: t("relationship.partner") },
-              ]}
+            <Input
+              value={form.phone || ""}
+              onChange={(e) => setForm({ ...form, phone: e.target.value })}
+              onKeyDown={(e) => {
+                if (e.key === "Enter" && !editing?.id) save();
+              }}
             />
           </Field>
-          <Field label={t("common.owner")}>
-            <Select
-              value={form.owner_id || ""}
-              onChange={(e) => setForm({ ...form, owner_id: e.target.value })}
-              options={boot.users.map((u: any) => ({ value: u.id, label: u.name }))}
-            />
-          </Field>
-          <Field label={t("common.source")}>
-            <Input value={form.source || ""} onChange={(e) => setForm({ ...form, source: e.target.value })} />
-          </Field>
-          <Field label={t("common.notes")} className="span-2">
-            <Textarea value={form.notes || ""} onChange={(e) => setForm({ ...form, notes: e.target.value })} />
-          </Field>
+          {editing?.id ? (
+            <>
+              <Field label={t("common.relationship")}>
+                <Select
+                  value={form.relationship || "prospect"}
+                  onChange={(e) => setForm({ ...form, relationship: e.target.value })}
+                  options={[
+                    { value: "prospect", label: t("relationship.prospect") },
+                    { value: "customer", label: t("relationship.customer") },
+                    { value: "partner", label: t("relationship.partner") },
+                  ]}
+                />
+              </Field>
+              <Field label={t("common.owner")}>
+                <Select
+                  value={form.owner_id || ""}
+                  onChange={(e) => setForm({ ...form, owner_id: e.target.value })}
+                  options={boot.users.map((u: any) => ({ value: u.id, label: u.name }))}
+                />
+              </Field>
+              <Field label={t("common.source")}>
+                <Input value={form.source || ""} onChange={(e) => setForm({ ...form, source: e.target.value })} />
+              </Field>
+              <Field label={t("common.notes")} className="span-2">
+                <Textarea value={form.notes || ""} onChange={(e) => setForm({ ...form, notes: e.target.value })} />
+              </Field>
+            </>
+          ) : null}
         </div>
         {editing?.id ? (
           <div style={{ marginTop: 16, borderTop: "1px solid var(--line)", paddingTop: 14 }}>
