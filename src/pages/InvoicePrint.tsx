@@ -325,6 +325,19 @@ export default function InvoicePrint({ id }: { id: string }) {
         .thermal .r-tline { display: flex; justify-content: space-between; gap: 1.5mm; font-size: 2.5mm; font-weight: 600; line-height: 1.3; }
         .thermal .r-tgrid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 0 3mm; }
         .thermal .r-tline strong { font-weight: 700; }
+        /* His design on the roll. The frame is 0.75mm (6 dots) so it prints as a
+           solid line, and the icons are filled shapes at 4.5mm. */
+        .thermal .r-frame { border: 0.75mm solid #000; border-radius: 2mm; padding: 1.5mm; }
+        .thermal .r-crest { text-align: center; padding-top: 0.5mm; }
+        .thermal .r-ico { width: 4.5mm; height: 4.5mm; display: inline-block; vertical-align: -1mm; margin-inline-end: 1.2mm; }
+        .thermal .r-item-head { display: grid; grid-template-columns: 1fr 12.5mm 9mm 14.5mm; column-gap: 1mm; background: #000; color: #fff; font-size: 2.4mm; font-weight: 700; padding: 1.2mm 1mm; border-radius: 1mm; margin-bottom: 0.6mm; }
+        .thermal .r-item-head span:not(:first-child) { text-align: end; }
+        .thermal .r-boxes { display: grid; grid-template-columns: 1fr 1fr; gap: 2mm; margin-top: 2mm; }
+        .thermal .r-box { border: 0.5mm solid #000; border-radius: 1.5mm; padding-bottom: 1mm; }
+        .thermal .r-box-head { background: #000; color: #fff; font-size: 2.6mm; font-weight: 700; text-align: center; padding: 0.8mm 0; border-radius: 1mm 1mm 0 0; }
+        .thermal .r-box-amount { font-size: 3.9mm; font-weight: 800; text-align: center; padding: 1mm 0 0.6mm; white-space: nowrap; }
+        .thermal .r-box-line { display: flex; justify-content: space-between; gap: 1mm; font-size: 2.3mm; font-weight: 600; padding: 0.3mm 1.5mm; }
+        .thermal .r-thanks { text-align: center; font-size: 3.4mm; font-weight: 800; margin-top: 2mm; padding-bottom: 1mm; }
         .thermal .r-footer { text-align: center; font-size: 2.5mm; font-weight: 600; line-height: 1.5; padding: 1mm 0 1.5mm; border-top: 0.125mm solid #000; margin-top: 1mm; }
         .thermal .r-shop { font-weight: 800; font-size: 2.625mm; margin-top: 0.625mm; }
         .thermal .r-phone { font-size: 2.5mm; font-weight: 600; margin-top: 0.375mm; }
@@ -452,104 +465,82 @@ export default function InvoicePrint({ id }: { id: string }) {
               {/* The wrap is LTR so the print transform can scale from a fixed
                   corner; the sheet keeps the language's own direction. */}
               <div className="sheet thermal-sheet" dir={locale === "ar" ? "rtl" : "ltr"} ref={sheetRef}>
-              <div className="r-header">
-                {receiptLogo ? <img className="r-logo-img" src={receiptLogo} alt="" /> : null}
-                {showReceiptName ? <div className="r-title">{receiptTitleAr}</div> : null}
-                {showReceiptNameEn && receiptTitleEn ? <div className="r-title-en">{receiptTitleEn}</div> : null}
-              </div>
-              <div className="r-rule" />
-              <div className="r-meta">
-                {/* Who the invoice is for comes first, above the date and the
-                    cashier: his customer is the person reading the slip. Both
-                    values are the ones stored on the contact he picked on the
-                    invoice, never something typed at the till, and both rows
-                    disappear when no customer was selected. */}
-                {invoice.contact_name ? (
-                  <div className="r-kv">
-                    <span className="r-k">{t("receipt.customer")}</span>
-                    <span className="r-v r-clip">{invoice.contact_name}</span>
-                  </div>
-                ) : null}
-                {invoice.contact_phone ? (
-                  <div className="r-kv">
-                    <span className="r-k">{t("receipt.phone")}</span>
-                    <span className="r-v" dir="ltr">{invoice.contact_phone}</span>
-                  </div>
-                ) : null}
-                <div className="r-kv">
-                  <span className="r-k">{t("receipt.date")}</span>
-                  <span className="r-v" dir="ltr">{receiptStamp}</span>
+
+              {/* His designed slip, authored at 72mm and 8 dots to the millimetre.
+                  Every line is at least 0.5mm (4 dots) so it prints solid on a
+                  203 dpi head, and every icon is a filled shape rather than a
+                  hairline outline, for the same reason. */}
+              <div className="r-frame">
+                <div className="r-crest">
+                  {receiptLogo ? <img className="r-logo-img" src={receiptLogo} alt="" /> : null}
                 </div>
-                <div className="r-kv">
-                  <span className="r-k">{t("receipt.cashier")}</span>
-                  <span className="r-v">{receiptCashier}</span>
-                </div>
-                <div className="r-kv">
-                  <span className="r-k">{t("receipt.bon")}</span>
-                  <span className="r-v">{invoice.number}</span>
-                </div>
-              </div>
-              <div className="r-rule" />
-              <div className="r-head">
-                <span>{t("receipt.item")}</span>
-                <span>{t("receipt.price")}</span>
-                <span>{t("receipt.qty")}</span>
-                <span>{t("receipt.line")}</span>
-              </div>
-              <div className="r-items">
-                {items.map((it: any) => (
-                  <div key={it.id} className="r-item">
-                    <div className={`r-name${(locale === "ar" && it.description_ar ? it.description_ar : it.description).length > 26 ? " tight" : ""}`}>
-                      {locale === "ar" && it.description_ar ? it.description_ar : it.description}
-                      {it.variant ? ` · ${it.variant}` : ""}
+                <div className="r-rule" />
+                <div className="r-meta">
+                  {[
+                    { icon: "user", label: "العميل", value: invoice.contact_name || "—" },
+                    { icon: "phone", label: "التليفون", value: invoice.contact_phone || "—" },
+                    { icon: "calendar", label: "التاريخ", value: receiptStamp },
+                    { icon: "cashier", label: "الكاشير", value: receiptCashier },
+                    { icon: "invoice", label: "فاتورة", value: invoice.number },
+                  ].map((row) => (
+                    <div className="r-kv" key={row.label}>
+                      <span className="r-k">
+                        <span className="r-ico" dangerouslySetInnerHTML={{ __html: A4_ICONS[row.icon] }} />
+                        {row.label}
+                      </span>
+                      <span className="r-v r-clip">{row.value}</span>
                     </div>
-                    <div className="r-nums">
-                      <span>{money(it.unit_price, cur, locale)}</span>
-                      <span>{it.qty}</span>
-                      <span>{money(it.qty * it.unit_price, cur, locale)}</span>
+                  ))}
+                </div>
+                <div className="r-rule" />
+                <div className="r-items">
+                  <div className="r-item-head">
+                    <span>اسم الصنف</span>
+                    <span>السعر</span>
+                    <span>الكمية</span>
+                    <span>الاجمالي</span>
+                  </div>
+                  {items.map((it: any) => (
+                    <div className="r-item" key={it.id}>
+                      <div className={`r-name${(locale === "ar" && it.description_ar ? it.description_ar : it.description).length > 24 ? " tight" : ""}`}>
+                        {locale === "ar" && it.description_ar ? it.description_ar : it.description}
+                        {it.variant ? ` · ${it.variant}` : ""}
+                      </div>
+                      <div className="r-nums">
+                        <span>{money(it.unit_price, cur, locale)}</span>
+                        <span>{it.qty}</span>
+                        <span>{money(it.qty * it.unit_price, cur, locale)}</span>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+                <div className="r-boxes">
+                  <div className="r-box">
+                    <div className="r-box-head">الاجمالي</div>
+                    <div className="r-box-amount">{money(receiptGross, cur, locale)}</div>
+                    <div className="r-box-line">
+                      <span>الحالة</span>
+                      <strong>{t(`invoices.${invoice.status || "draft"}`)}</strong>
+                    </div>
+                    <div className="r-box-line">
+                      <span>مسددة</span>
+                      <strong>{money(receiptPaidAmount, cur, locale)}</strong>
                     </div>
                   </div>
-                ))}
-              </div>
-              <div className="r-totals">
-                <div className="r-tgrid">
-                  <div className="r-tcell">
-                    <span className="r-tlabel">{t("receipt.net")}</span>
-                    <strong className="r-tbig">{money(receiptNet, cur, locale)}</strong>
-                  </div>
-                  <div className="r-tcell end">
-                    <span className="r-tlabel">{t("receipt.gross")}</span>
-                    <strong className="r-tmid">{money(receiptGross, cur, locale)}</strong>
-                  </div>
-                </div>
-                {storedTax > 0 ? (
-                  <div className="r-tline">
-                    <span>{t("common.tax")} ({invoice.tax_rate}%)</span>
-                    <strong>{money(storedTax, cur, locale)}</strong>
-                  </div>
-                ) : null}
-                {storedDiscount > 0 ? (
-                  <div className="r-tline">
-                    <span>{t("receipt.discount")}</span>
-                    <strong>-{money(storedDiscount, cur, locale)}</strong>
-                  </div>
-                ) : null}
-                {!isPaid ? (
-                  <div className="r-tline">
-                    <span>{t("invoices.status")}</span>
-                    <strong>{t(`invoices.${invoice.status || "draft"}`)}</strong>
-                  </div>
-                ) : null}
-                <div className="r-tline">
-                  <span>{t("receipt.paid")}</span>
-                  <strong>{money(receiptPaidAmount, cur, locale)}</strong>
-                </div>
-                <div className="r-tgrid2">
-                  <div className="r-tline">
-                    <span>{t("receipt.due")}</span>
-                    <strong>{money(receiptDue, cur, locale)}</strong>
+                  <div className="r-box">
+                    <div className="r-box-head">الصافي</div>
+                    <div className="r-box-amount">{money(receiptNet, cur, locale)}</div>
+                    <div className="r-box-line">
+                      <span>مدفوع</span>
+                      <strong>{money(receiptPaidAmount, cur, locale)}</strong>
+                    </div>
+                    <div className="r-box-line">
+                      <span>المتبقي</span>
+                      <strong>{money(receiptDue, cur, locale)}</strong>
+                    </div>
                   </div>
                 </div>
+                <div className="r-thanks">شكراً لاختياركم عمر أفندي</div>
               </div>
               <div className="r-footer">
                 {receiptFooterLines.map((line: string, index: number) => (
