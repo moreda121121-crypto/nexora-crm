@@ -19,8 +19,20 @@ const COLS: Col[] = [
 const REL_TONE: Record<string, string> = { customer: "purple", prospect: "soft", partner: "ok" };
 
 export default function Contacts() {
-  const { t, locale, currency, boot, can, refresh } = useApp();
+  const { t, locale, currency, boot, can, refresh, navigate } = useApp();
   const toast = useToast();
+  // A customer's own invoice history, read from the invoices that point at this
+  // contact's id. Nothing here is copied from the invoice row, so a renamed
+  // customer or two customers with one name cannot mix their history.
+  const [history, setHistory] = useState<{ contact: any; invoices: any[]; spent: number } | null>(null);
+  const openHistory = async (row: any) => {
+    try {
+      const res = await api.get<any>(`/api/contacts/${row.id}`);
+      setHistory({ contact: res.contact || row, invoices: res.invoices || [], spent: Number(res.spent || 0) });
+    } catch {
+      toast.push(t("error.generic"), "error");
+    }
+  };
   const [tab, setTab] = useState<"all" | "customers" | "prospects" | "companies">("all");
   const [q, setQ] = useState("");
   const [relationship, setRelationship] = useState("");
@@ -426,6 +438,11 @@ export default function Contacts() {
                     return <td key={c.key} className="cell-muted">{fmtDate(row.created_at, locale, { day: "numeric", month: "short", year: "numeric" })}</td>;
                   })}
                   <td onClick={(e) => e.stopPropagation()}>
+                    <IconButton
+                      icon="invoices"
+                      label={locale === "ar" ? "فواتير العميل" : "Customer invoices"}
+                      onClick={() => openHistory(row)}
+                    />
                     <IconButton icon="edit" label={t("common.edit")} onClick={() => openEdit(row)} />
                   </td>
                 </tr>
@@ -669,6 +686,56 @@ export default function Contacts() {
         <p className="muted">
           {confirmCompany?.name} — {t("companies.deleteConfirm")}
         </p>
+      </Modal>
+
+      <Modal
+        open={!!history}
+        onClose={() => setHistory(null)}
+        title={`${locale === "ar" ? "فواتير" : "Invoices"} · ${history?.contact?.name || ""}`}
+        width={720}
+      >
+        {history ? (
+          <>
+            <div className="inv-totals" style={{ width: "100%", marginBottom: 12 }}>
+              <div className="row">
+                <span className="muted">{locale === "ar" ? "عدد الفواتير" : "Invoices"}</span>
+                <span>{num(history.invoices.length, locale)}</span>
+              </div>
+              <div className="row grand">
+                <span>{locale === "ar" ? "إجمالي المدفوع" : "Total paid"}</span>
+                <span>{money(history.spent, "EGP", locale)}</span>
+              </div>
+            </div>
+            {history.invoices.length === 0 ? (
+              <EmptyState icon="invoices" title={locale === "ar" ? "مفيش فواتير للعميل ده" : "No invoices for this customer yet"} />
+            ) : (
+              <table className="table">
+                <thead>
+                  <tr>
+                    <th>{t("invoices.number")}</th>
+                    <th>{t("invoices.issueDate")}</th>
+                    <th>{t("invoices.status")}</th>
+                    <th>{t("common.total")}</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {history.invoices.map((inv: any) => (
+                    <tr key={inv.id} onClick={() => { setHistory(null); navigate(`/invoices/${inv.id}`); }} style={{ cursor: "pointer" }}>
+                      <td>{inv.number}</td>
+                      <td>{fmtDate(inv.issue_date, locale)}</td>
+                      <td>
+                        <Pill tone={inv.status === "paid" ? "success" : inv.status === "sent" ? "info" : "neutral"}>
+                          {t(`invoices.${inv.status || "draft"}`)}
+                        </Pill>
+                      </td>
+                      <td>{money(inv.total, inv.currency || "EGP", locale)}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            )}
+          </>
+        ) : null}
       </Modal>
     </>
   );

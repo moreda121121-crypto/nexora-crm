@@ -549,7 +549,27 @@ export const routes: Route[] = [
       await logActivity(env, user.id, "contact", `created contact ${name}`, "contact", id);
       const [row] = await all(env, `SELECT c.*, m.name AS company_name, u.name AS owner_name FROM contacts c
         LEFT JOIN companies m ON m.id = c.company_id LEFT JOIN users u ON u.id = c.owner_id WHERE c.id = ?`, [id]);
-      return json({ contact: row });
+      // Every invoice is tied to the contact by id, never by the name copied onto
+      // the row, so renaming a customer or having two customers with one name
+      // cannot mix their history. The totals are summed from the lines here so
+      // this view and the invoice list cannot drift apart.
+      const invoices = row
+        ? await all<any>(env, `SELECT i.id, i.number, i.issue_date, i.status, i.currency,
+              COALESCE(i.discount, 0) AS discount, COALESCE(i.tax_rate, 0) AS tax_rate,
+              COALESCE((SELECT SUM(qty * unit_price) FROM invoice_items WHERE invoice_id = i.id), 0) AS subtotal
+            FROM invoices i WHERE i.contact_id = ? AND i.deleted_at IS NULL
+            ORDER BY i.issue_date DESC, i.created_at DESC LIMIT 500`, [id])
+        : [];
+      const withTotals = invoices.map((inv) => {
+        const subtotal = Number(inv.subtotal) || 0;
+        const discount = Number(inv.discount) || 0;
+        const tax = ((subtotal - discount) * (Number(inv.tax_rate) || 0)) / 100;
+        return { ...inv, subtotal, total: Math.round((subtotal - discount + tax) * 100) / 100 };
+      });
+      const spent = withTotals
+        .filter((inv) => String(inv.status) === "paid")
+        .reduce((sum, inv) => sum + Number(inv.total || 0), 0);
+      return json({ contact: row, invoices: withTotals, spent: Math.round(spent * 100) / 100 });
     },
   },
   {

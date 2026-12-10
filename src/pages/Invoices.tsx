@@ -107,6 +107,27 @@ export default function Invoices({ id, till = false }: { id?: string; till?: boo
 
   useBarcodeScan(addScannedCode);
 
+  // A walk-in sale must not be slowed down by the customer field, so the search
+  // is optional: type a name or a phone, pick from what is left, or leave it
+  // empty and the invoice saves with no customer at all.
+  const [contactQuery, setContactQuery] = useState("");
+  const filteredContacts = (() => {
+    const q = contactQuery.trim().toLowerCase();
+    if (!q) return contacts;
+    return contacts.filter((c: any) => {
+      const name = String(c.name || "").toLowerCase();
+      const nameAr = String(c.name_ar || "").toLowerCase();
+      const phone = String(c.phone || "").replace(/\s+/g, "");
+      return name.indexOf(q) >= 0 || nameAr.indexOf(q) >= 0 || phone.indexOf(q.replace(/\s+/g, "")) >= 0;
+    });
+  })();
+  useEffect(() => {
+    if (!contactQuery.trim()) return;
+    if (filteredContacts.length !== 1) return;
+    const only = filteredContacts[0];
+    if (form.contact_id !== only.id) setForm((prev: any) => ({ ...prev, contact_id: only.id }));
+  }, [contactQuery, filteredContacts.length]);
+
   const create = async () => {
     const items = (form.items as any[]).filter((i) => String(i.description || "").trim());
     if (!items.length) return toast.push(t("invoices.lineItems"), "error");
@@ -589,11 +610,18 @@ export default function Invoices({ id, till = false }: { id?: string; till?: boo
         }
       >
         <div className="form-grid">
+          <Field label={locale === "ar" ? "ابحث عن العميل بالاسم أو التليفون" : "Find the customer by name or phone"}>
+            <Input
+              value={contactQuery}
+              placeholder={locale === "ar" ? "اكتب حرفين من الاسم أو رقم التليفون" : "Type a few letters of the name or a phone number"}
+              onChange={(e) => setContactQuery(e.target.value)}
+            />
+          </Field>
           <Field label={t("invoices.customer")}>
             <Select
               value={form.contact_id || ""}
               onChange={(e) => setForm({ ...form, contact_id: e.target.value })}
-              options={[{ value: "", label: t("common.none") }, ...contacts.map((c: any) => ({ value: c.id, label: `${c.name}${c.company_name ? ` · ${c.company_name}` : ""}` }))]}
+              options={[{ value: "", label: t("invoices.noCustomer") }, ...filteredContacts.map((c: any) => ({ value: c.id, label: `${c.name}${c.phone ? ` · ${c.phone}` : ""}` }))]}
             />
           </Field>
           <Field label={t("invoices.status")}>
