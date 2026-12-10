@@ -3,6 +3,7 @@ import { api, fmtDate, isoDay, money } from "../api";
 import { useApp } from "../App";
 import { Button, ConfirmButton, EmptyState, Field, Icon, Input, Logo, Modal, Pill, Select, Spinner, Textarea, useToast } from "../ui";
 import Attachments from "../Attachments";
+import { useBarcodeScan } from "../scan";
 import { downloadInvoicePdf } from "../pdf";
 import { describePrintFailure, openDrawer } from "../escpos";
 import { directPrintSupported, printReceipt } from "../receipt";
@@ -55,6 +56,41 @@ export default function Invoices({ id }: { id?: string }) {
     api.get<any>("/api/contacts?pageSize=50").then((r) => setContacts(r.rows)).catch(() => {});
     api.get<any>("/api/products").then((r) => setProducts(r.rows || [])).catch(() => {});
   }, []);
+
+  // A scan anywhere on this page becomes a line on the invoice. A keyboard-wedge
+  // gun types the code and presses Enter wherever the cursor happens to be, so the
+  // page listens on the document instead of hoping a box has focus, and it answers
+  // every scan out loud: the item that went in, or the exact code that matched nothing.
+  const [scanNote, setScanNote] = useState<{ code: string; ok: boolean; text: string } | null>(null);
+
+  const addScannedCode = (raw: string) => {
+    const code = raw.trim();
+    if (!code) return;
+    const product = products.find(
+      (p: any) => String(p.code || "").toUpperCase() === code.toUpperCase() || String(p.barcode || "") === code
+    );
+    if (!product) {
+      setScanNote({ code, ok: false, text: "" });
+      return;
+    }
+    const name = locale === "ar" && product.name_ar ? product.name_ar : product.name;
+    const line = {
+      product_id: product.id,
+      variant: "",
+      description: name,
+      description_ar: product.name_ar || "",
+      qty: 1,
+      unit_price: Number(product.price || 0),
+    };
+    const items = [...(form.items as any[])];
+    const blank = items.findIndex((i: any) => !String(i.description || "").trim() && !i.product_id);
+    if (blank >= 0) items[blank] = line;
+    else items.push(line);
+    setForm({ ...form, items });
+    setScanNote({ code, ok: true, text: `${name} · ${money(Number(product.price || 0), form.currency, locale)}` });
+  };
+
+  useBarcodeScan(addScannedCode);
 
   const create = async () => {
     const items = (form.items as any[]).filter((i) => String(i.description || "").trim());
@@ -506,6 +542,38 @@ export default function Invoices({ id }: { id?: string }) {
 
         <div>
           <div className="inv-label">{t("invoices.lineItems")}</div>
+          <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: 10, marginBottom: 10 }}>
+            <input
+              data-scan-box="1"
+              aria-label={locale === "ar" ? "امسح الباركود أو اكتب الكود" : "Scan or type a code"}
+              placeholder={locale === "ar" ? "امسح الباركود أو اكتب الكود" : "Scan the barcode or type the item code"}
+              style={{ flex: "1 1 260px", height: 38, borderRadius: 10, border: "1px solid var(--line, #e6e3ee)", padding: "0 12px", font: "inherit" }}
+              onKeyDown={(e) => {
+                if (e.key !== "Enter") return;
+                e.preventDefault();
+                const input = e.currentTarget as HTMLInputElement;
+                const value = input.value;
+                input.value = "";
+                addScannedCode(value);
+              }}
+            />
+            {scanNote ? (
+              <span
+                role="status"
+                style={{
+                  fontSize: 13,
+                  fontWeight: 600,
+                  color: scanNote.ok ? "#1a7f4b" : "#b3261e",
+                }}
+              >
+                {scanNote.ok
+                  ? (locale === "ar" ? `اتضاف: ${scanNote.text}` : `Added: ${scanNote.text}`)
+                  : (locale === "ar"
+                      ? `الكود اللي وصل: ${scanNote.code} — مفيش صنف بالكود ده`
+                      : `Scanned ${scanNote.code} — no item carries this code`)}
+              </span>
+            ) : null}
+          </div>
           <div className="items-editor">
             {(form.items as any[]).map((item, idx) => (
               <div className="item-row inv-item" key={idx}>
