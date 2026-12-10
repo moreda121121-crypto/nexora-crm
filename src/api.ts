@@ -62,17 +62,24 @@ export const api = {
 // Arabic locale but force the Latin numbering system.
 const AR_NUM = "ar-EG-u-nu-latn";
 
+// Half a pound is real money at a till, so a value that lands on piastres keeps
+// them: 177.50 prints as 177.50 and 1,775 prints as 1,775. Everything that shows
+// money - the screen, the saved invoice and the 80 mm receipt - goes through this
+// one formatter, so the paper cannot disagree with the screen by a piastre.
 export const money = (value: number | string | null | undefined, currency = "EGP", locale: Locale = "en") => {
-  const n = Number(value ?? 0);
+  const n = Math.round((Number(value ?? 0) + Number.EPSILON) * 100) / 100;
+  const hasPiastres = Math.abs(n - Math.round(n)) >= 0.005;
+  const digits = hasPiastres ? 2 : 0;
   const tag = locale === "ar" ? AR_NUM : "en-EG";
   try {
     return new Intl.NumberFormat(tag, {
       style: "currency",
       currency,
-      maximumFractionDigits: 0,
+      minimumFractionDigits: digits,
+      maximumFractionDigits: digits,
     }).format(n);
   } catch {
-    return `${currency} ${Math.round(n).toLocaleString()}`;
+    return `${currency} ${n.toFixed(digits)}`;
   }
 };
 

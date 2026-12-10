@@ -500,8 +500,12 @@ export default function Invoices({ id }: { id?: string }) {
   const counts = data?.counts ?? {};
   const subtotal = (form.items as any[]).reduce((s, i) => s + Number(i.qty || 0) * Number(i.unit_price || 0), 0);
   const disc = discountFor(subtotal, form.discount_type, Number(form.discount_value || 0));
-  const tax = ((subtotal - disc.amount) * Number(form.tax_rate || 0)) / 100;
-  const total = subtotal - disc.amount + tax;
+  // The discount is exactly what posTotals says it is, piastres included, and
+  // the total is the subtotal minus that same number, so the three figures on
+  // screen add up and the paper prints the identical three.
+  const discountAmount = disc.amount;
+  const tax = ((subtotal - discountAmount) * Number(form.tax_rate || 0)) / 100;
+  const total = subtotal - discountAmount + tax;
 
   return (
     <>
@@ -834,8 +838,8 @@ export default function Invoices({ id }: { id?: string }) {
         {disc.capped ? (
           <p className="small" style={{ color: "#b3261e", marginTop: 6 }}>
             {locale === "ar"
-              ? `الخصم أكبر من الإجمالي، فاتحسب على الإجمالي كله: ${money(disc.amount, form.currency, locale)}`
-              : `The discount is larger than the subtotal, so it was capped at ${money(disc.amount, form.currency, locale)}`}
+              ? `الخصم أكبر من الإجمالي، فاتحسب على الإجمالي كله: ${money(discountAmount, form.currency, locale)}`
+              : `The discount is larger than the subtotal, so it was capped at ${money(discountAmount, form.currency, locale)}`}
           </p>
         ) : null}
         <Field label={t("invoices.notes")}>
@@ -847,13 +851,13 @@ export default function Invoices({ id }: { id?: string }) {
             <span className="muted">{t("common.subtotal")}</span>
             <span>{money(subtotal, form.currency, locale)}</span>
           </div>
-          {disc.amount > 0 ? (
+          {discountAmount > 0 ? (
             <div className="row">
               <span className="muted">
                 {t("common.discount")}
                 {form.discount_type === "percent" ? ` (${disc.shownValue}%)` : ""}
               </span>
-              <span>-{money(disc.amount, form.currency, locale)}</span>
+              <span>-{money(discountAmount, form.currency, locale)}</span>
             </div>
           ) : null}
           {Number(form.tax_rate) > 0 ? (
