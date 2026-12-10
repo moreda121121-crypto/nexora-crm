@@ -400,9 +400,39 @@ export const routes2: Route[] = [
       const items: any[] = Array.isArray(body?.items) ? body.items : [];
       if (!items.length) return fail("items_required");
       const year = new Date().getFullYear();
-      const last = await one<any>(env, "SELECT number FROM invoices ORDER BY created_at DESC LIMIT 1");
-      const nextNum = last?.number?.match(/(\d+)$/)?.[1];
-      const number = `INV-${year}-${nextNum ? Number(nextNum) + 1 : 1001}`;
+      // The invoice number only ever moves forward. It used to be "the number of
+      // the most recently created invoice plus one", so purging an invoice handed
+      // its number to the next sale: two different invoices could both print
+      // INV-2026-1008. A counter per year in settings is incremented atomically,
+      // and the unique index is the backstop, so a number can never be issued
+      // twice. A purged invoice leaves a gap, which is honest on a till.
+      const seqKey = `invoice_seq_${year}`;
+      await run(env, [
+        { sql: "CREATE UNIQUE INDEX IF NOT EXISTS idx_invoices_number ON invoices(number)", params: [] },
+        {
+          sql: `INSERT OR IGNORE INTO settings (key, value)
+                VALUES (?, (SELECT COALESCE(MAX(CAST(SUBSTR(number, 10) AS INTEGER)), 1000) FROM invoices WHERE number LIKE ?))`,
+          params: [seqKey, `INV-${year}-%`],
+        },
+      ], true);
+      let seq: number | null = null;
+      try {
+        const bumped = await one<any>(
+          env,
+          "UPDATE settings SET value = CAST(value AS INTEGER) + 1 WHERE key = ? RETURNING value",
+          [seqKey]
+        );
+        seq = bumped?.value !== undefined ? Number(bumped.value) : null;
+      } catch {
+        seq = null;
+      }
+      if (seq === null) {
+        const bumped = await one<any>(env, "UPDATE settings SET value = CAST(value AS INTEGER) + 1 WHERE key = ?", [seqKey]);
+        const read = await one<any>(env, "SELECT value FROM settings WHERE key = ?", [seqKey]);
+        seq = Number(read?.value ?? 0);
+      }
+      if (!Number.isFinite(seq) || seq < 1001) seq = 1001;
+      const number = `INV-${year}-${seq}`;
       const id = uid("inv");
       const status = String(body?.status || "draft");
       const lines = await resolveLines(env, items);
@@ -426,7 +456,23 @@ export const routes2: Route[] = [
         statements.push(...(await stockMoves(env, taken, -1)));
         statements.push(...movementStmts(taken, -1, "invoice", id, user.id));
       }
-      await run(env, statements);
+      try {
+        await run(env, statements);
+      } catch (err) {
+        const message = err instanceof Error ? err.message : String(err);
+        if (!/UNIQUE/i.test(message)) throw err;
+        // Another writer took that number in the same instant: take the next one.
+        const retry = await one<any>(
+          env,
+          "UPDATE settings SET value = CAST(value AS INTEGER) + 1 WHERE key = ? RETURNING value",
+          [seqKey]
+        );
+        const retrySeq = Number(retry?.value ?? 0) || seq + 1;
+        const retryNumber = `INV-${year}-${retrySeq}`;
+        statements[0].params[1] = retryNumber;
+        await run(env, statements);
+        return json({ id, number: retryNumber });
+      }
       if (movesStock) await audit(env, user.id, "invoice.stock", "invoice", id, `${number}: ${stockLines.length} stock line(s) taken`);
       await log(env, user.id, "invoice", `created invoice ${number}`, "invoice", id);
       return json({ id, number });
