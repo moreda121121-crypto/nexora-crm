@@ -9,7 +9,55 @@ import { printerById } from "../printers";
 const DEFAULT_RECEIPT_LOGO = "/receipt-logo.png";
 
 const A4_CSS = `
-@page { size: A4; margin: 14mm 14mm 16mm; }
+@page { size: A4; margin: 0; }
+`;
+
+// Small line icons for the header block, drawn as paths so nothing has to load.
+const A4_ICONS: Record<string, string> = {
+  user: '<svg viewBox="0 0 24 24" width="100%" height="100%"><path d="M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8Zm0 2c-4 0-7 2.2-7 5v1h14v-1c0-2.8-3-5-7-5Z" fill="currentColor"/></svg>',
+  phone: '<svg viewBox="0 0 24 24" width="100%" height="100%"><path d="M6 3h3l2 5-2 1a12 12 0 0 0 6 6l1-2 5 2v3a2 2 0 0 1-2 2A16 16 0 0 1 4 5a2 2 0 0 1 2-2Z" fill="currentColor"/></svg>',
+  calendar: '<svg viewBox="0 0 24 24" width="100%" height="100%"><path d="M7 2v2H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V6a2 2 0 0 0-2-2h-2V2h-2v2H9V2H7Zm12 8v10H5V10h14Z" fill="currentColor"/></svg>',
+  cashier: '<svg viewBox="0 0 24 24" width="100%" height="100%"><path d="M12 3a3 3 0 1 1 0 6 3 3 0 0 1 0-6Zm-7 9h14l1 9H4l1-9Z" fill="currentColor"/></svg>',
+  invoice: '<svg viewBox="0 0 24 24" width="100%" height="100%"><path d="M6 2h9l4 4v16H6V2Zm2 6h8v2H8V8Zm0 4h8v2H8v-2Zm0 4h5v2H8v-2Z" fill="currentColor"/></svg>',
+};
+
+// The A4 document is his design: a decorative frame, the crest, an icon header,
+// a solid black table head, two bordered total boxes and the black pill.
+const A4_DOC_CSS = `
+.a4-sheet { padding: 10mm; background: #fff; color: #000; font-family: "Cairo", "Noto Kufi Arabic", "Segoe UI", Tahoma, Arial, sans-serif; }
+.a4-frame { border: 2.5px solid #000; border-radius: 10px; padding: 4px; }
+.a4-inner { border: 1px solid #000; border-radius: 7px; padding: 6mm 7mm 5mm; position: relative; }
+.a4-inner::before, .a4-inner::after { content: ""; position: absolute; width: 16px; height: 16px; border: 2px solid #000; transform: rotate(45deg); background: #fff; }
+.a4-inner::before { top: -10px; right: -10px; }
+.a4-inner::after { bottom: -10px; left: -10px; }
+.a4-crest { text-align: center; }
+.a4-logo { width: 34mm; height: 34mm; display: block; margin: 0 auto -2mm; }
+.a4-wordmark { font-size: 15mm; font-weight: 800; line-height: 1.05; letter-spacing: 0; }
+.a4-wordmark-en { font-size: 5.2mm; font-weight: 700; letter-spacing: 0.22em; margin-top: 1mm; }
+.a4-quality { font-size: 3.4mm; letter-spacing: 0.42em; margin-top: 0.6mm; }
+.a4-rule { border-top: 1.2px solid #000; margin: 3mm 0; }
+.a4-meta { display: flex; flex-direction: column; gap: 1.4mm; }
+.a4-meta-row { display: flex; align-items: center; justify-content: space-between; gap: 6mm; font-size: 4.4mm; font-weight: 700; }
+.a4-meta-label { display: inline-flex; align-items: center; gap: 2mm; white-space: nowrap; }
+.a4-ico { width: 5.2mm; height: 5.2mm; display: inline-block; }
+.a4-meta-value { font-weight: 600; text-align: start; flex: 1; padding-inline-start: 4mm; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.a4-items { width: 100%; border-collapse: collapse; font-size: 4.4mm; margin-top: 1mm; }
+.a4-items thead th { background: #000; color: #fff; font-weight: 700; padding: 2.2mm 3mm; text-align: start; }
+.a4-items thead th:first-child { border-start-start-radius: 6px; }
+.a4-items thead th:last-child { border-start-end-radius: 6px; }
+.a4-items tbody td { padding: 2.4mm 3mm; border-bottom: 1px solid #000; font-weight: 600; }
+.a4-items tbody td:not(:first-child) { text-align: center; white-space: nowrap; }
+.a4-items tbody td:first-child { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 78mm; }
+.a4-boxes { display: grid; grid-template-columns: 1fr 1fr; gap: 5mm; margin-top: 6mm; }
+.a4-box { border: 1.6px solid #000; border-radius: 8px; padding: 0 0 3mm; text-align: center; }
+.a4-box-head { background: #000; color: #fff; font-size: 4.6mm; font-weight: 700; padding: 1.8mm 0; border-radius: 5px 5px 0 0; }
+.a4-box-amount { font-size: 9mm; font-weight: 800; padding: 2mm 0 1mm; }
+.a4-box-sub { font-size: 4.2mm; font-weight: 700; border-top: 1px solid #000; margin: 1.5mm 6mm 1mm; padding-top: 1.5mm; }
+.a4-box-small { font-size: 4.2mm; font-weight: 600; }
+.a4-thanks { text-align: center; font-size: 6.4mm; font-weight: 800; margin-top: 7mm; }
+.a4-branch { text-align: center; font-size: 4.2mm; font-weight: 600; margin-top: 2mm; }
+.a4-phone { text-align: center; font-size: 4.2mm; font-weight: 600; margin-top: 0.8mm; }
+.a4-pill { margin: 4mm auto 1mm; width: 52mm; background: #000; color: #fff; border-radius: 999px; text-align: center; font-size: 5.4mm; font-weight: 800; padding: 1.6mm 0; }
 `;
 
 // The receipt is authored natively at 72 mm: the design was drawn on a 203 dpi
@@ -221,7 +269,7 @@ export default function InvoicePrint({ id }: { id: string }) {
 
   return (
     <>
-      <style>{`${format === "a4" ? A4_CSS : thermalCss(pageHeightMm)}
+      <style>{`${format === "a4" ? A4_CSS + A4_DOC_CSS : thermalCss(pageHeightMm)}
         @media print {
           .no-print { display: none !important; }
           body { background: #fff !important; margin: 0; }
@@ -313,145 +361,91 @@ export default function InvoicePrint({ id }: { id: string }) {
         ) : null}
         <div className="print-stage">
           {format === "a4" ? (
-            <div className="sheet a4-sheet">
-              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", paddingBottom: 18, borderBottom: "2px solid #151220" }}>
-                <div>
-                  <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
-                    <svg width="34" height="34" viewBox="0 0 64 64">
-                      <defs>
-                        <linearGradient id="pg" x1="0" y1="0" x2="1" y2="1">
-                          <stop offset="0" stopColor="#9B6BFF" />
-                          <stop offset="1" stopColor="#4C1D95" />
-                        </linearGradient>
-                      </defs>
-                      <rect width="64" height="64" rx="16" fill="url(#pg)" />
-                      <path d="M20 45V19h5.6l13 16.4V19H44v26h-5.6L25.4 28.6V45z" fill="#fff" />
-                    </svg>
-                    <div>
-                      <div style={{ fontSize: 15, letterSpacing: "0.22em", fontWeight: 700 }}>NEXORA</div>
-                      <div style={{ fontSize: 9.5, color: "#6f6880", letterSpacing: "0.04em" }}>NEXORA · شريكك التقني</div>
+            <div className="sheet a4-sheet" dir="rtl">
+              {/* His designed invoice. The frame, the crest, the icon header, the
+                  black table head, the two total boxes, the thank-you line and the
+                  black pill are all here because that is what he asked for; the
+                  only things carried over from the old document are the values. */}
+              <div className="a4-frame">
+                <div className="a4-inner">
+                  <div className="a4-crest">
+                    {receiptLogo ? <img className="a4-logo" src={receiptLogo} alt="" /> : null}
+                    {receiptTitleAr ? <div className="a4-wordmark">{receiptTitleAr}</div> : null}
+                    <div className="a4-wordmark-en">{receiptTitleEn || "OMAR EFFENDI"}</div>
+                    <div className="a4-quality">QUALITY WEAR</div>
+                    <div className="a4-rule" />
+                  </div>
+
+                  <div className="a4-meta">
+                    {[
+                      { icon: "user", label: "العميل", value: invoice.contact_name || "—" },
+                      { icon: "phone", label: "التليفون", value: invoice.contact_phone || "—" },
+                      { icon: "calendar", label: "التاريخ", value: receiptStamp },
+                      { icon: "cashier", label: "الكاشير", value: receiptCashier },
+                      { icon: "invoice", label: "فاتورة", value: invoice.number },
+                    ].map((row) => (
+                      <div className="a4-meta-row" key={row.label}>
+                        <span className="a4-meta-label">
+                          <span className="a4-ico" dangerouslySetInnerHTML={{ __html: A4_ICONS[row.icon] }} />
+                          {row.label}
+                        </span>
+                        <span className="a4-meta-value">{row.value}</span>
+                      </div>
+                    ))}
+                  </div>
+                  <div className="a4-rule" />
+
+                  <table className="a4-items">
+                    <thead>
+                      <tr>
+                        <th>اسم الصنف</th>
+                        <th>السعر</th>
+                        <th>الكمية</th>
+                        <th>الاجمالي</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {items.map((it: any) => (
+                        <tr key={it.id}>
+                          <td>
+                            {locale === "ar" && it.description_ar ? it.description_ar : it.description}
+                            {it.variant ? ` · ${it.variant}` : ""}
+                          </td>
+                          <td>{money(it.unit_price, cur, locale)}</td>
+                          <td>{it.qty}</td>
+                          <td>{money(it.qty * it.unit_price, cur, locale)}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+
+                  <div className="a4-boxes">
+                    <div className="a4-box">
+                      <div className="a4-box-head">الاجمالي</div>
+                      <div className="a4-box-amount">{money(receiptGross, cur, locale)}</div>
+                      <div className="a4-box-sub">الحالة</div>
+                      <div className="a4-box-small">{t(`invoices.${invoice.status || "draft"}`)}</div>
+                      <div className="a4-box-sub">مسددة</div>
+                      <div className="a4-box-small">{money(receiptPaidAmount, cur, locale)}</div>
+                    </div>
+                    <div className="a4-box">
+                      <div className="a4-box-head">الصافي</div>
+                      <div className="a4-box-amount">{money(receiptNet, cur, locale)}</div>
+                      <div className="a4-box-sub">مدفوع</div>
+                      <div className="a4-box-small">{money(receiptPaidAmount, cur, locale)}</div>
+                      <div className="a4-box-sub">المتبقي</div>
+                      <div className="a4-box-small">{money(receiptDue, cur, locale)}</div>
                     </div>
                   </div>
-                  <div style={{ marginTop: 12, fontSize: 10, color: "#6f6880", lineHeight: 1.7 }}>
-                    {settings.receipt_title_ar || settings.workspace_name}
-                    <br />
-                    Cairo, Egypt
-                    <br />
-                    <span dir="ltr">{settings.storefront_whatsapp}</span>
-                  </div>
-                </div>
-                <div style={{ textAlign: "end" }}>
-                  <div style={{ fontSize: 9, letterSpacing: "0.14em", textTransform: "uppercase", color: "#918ba1" }}>
-                    {t("invoices.number")}
-                  </div>
-                  <div style={{ fontSize: 20, fontWeight: 700, marginTop: 2 }}>{invoice.number}</div>
-                  <div style={{ fontSize: 10, color: "#6f6880", marginTop: 8, lineHeight: 1.7 }}>
-                    {t("invoices.issueDate")}: {fmtDate(invoice.issue_date, locale)}
-                    <br />
-                    {t("invoices.dueDate")}: {fmtDate(invoice.due_date, locale)}
-                    <br />
-                    {t("invoices.status")}: {t(`invoices.${invoice.status}`)}
-                  </div>
-                </div>
-              </div>
 
-              <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 24, margin: "22px 0" }}>
-                <div>
-                  <div style={{ fontSize: 8.5, letterSpacing: "0.14em", textTransform: "uppercase", color: "#918ba1", marginBottom: 6 }}>
-                    {t("invoices.billTo")}
-                  </div>
-                  <div style={{ fontSize: 11.5, lineHeight: 1.75 }}>
-                    <strong>{invoice.contact_name}</strong>
-                    <br />
-                    {invoice.company_name || ""}
-                    {invoice.company_name ? <br /> : null}
-                    {invoice.contact_email}
-                    <br />
-                    <span dir="ltr">{invoice.contact_phone}</span>
-                  </div>
-                </div>
-                <div>
-                  <div style={{ fontSize: 8.5, letterSpacing: "0.14em", textTransform: "uppercase", color: "#918ba1", marginBottom: 6 }}>
-                    {t("invoices.invoiceFor")}
-                  </div>
-                  <div style={{ fontSize: 11.5, lineHeight: 1.75 }}>{invoice.deal_title || settings.workspace_name}</div>
-                </div>
-              </div>
-
-              <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 11 }}>
-                <thead>
-                  <tr>
-                    {[t("invoices.description"), t("invoices.qty"), t("invoices.price"), t("common.amount")].map((h, i) => (
-                      <th
-                        key={h}
-                        style={{
-                          textAlign: i === 0 ? "start" : "end",
-                          fontSize: 8.5,
-                          letterSpacing: "0.1em",
-                          textTransform: "uppercase",
-                          color: "#918ba1",
-                          padding: "8px 0",
-                          borderBottom: "1px solid #ded8ea",
-                        }}
-                      >
-                        {h}
-                      </th>
-                    ))}
-                  </tr>
-                </thead>
-                <tbody>
-                  {items.map((it: any) => (
-                    <tr key={it.id}>
-                      <td style={{ padding: "10px 0", borderBottom: "1px solid #ece9f2" }}>
-                        {locale === "ar" && it.description_ar ? it.description_ar : it.description}
-                        {it.variant ? <span style={{ color: "#6b6480" }}> · {it.variant}</span> : null}
-                      </td>
-                      <td style={{ textAlign: "end", borderBottom: "1px solid #ece9f2" }}>{it.qty}</td>
-                      <td style={{ textAlign: "end", borderBottom: "1px solid #ece9f2" }}>{money(it.unit_price, cur, locale)}</td>
-                      <td style={{ textAlign: "end", borderBottom: "1px solid #ece9f2", fontWeight: 600 }}>
-                        {money(it.qty * it.unit_price, cur, locale)}
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-
-              <div style={{ display: "flex", justifyContent: "flex-end", marginTop: 14 }}>
-                <div style={{ width: 260, fontSize: 11, display: "flex", flexDirection: "column", gap: 6 }}>
-                  <Row label={t("common.subtotal")} value={money(receiptGross, cur, locale)} />
-                  {storedDiscount > 0 ? (
-                    <Row label={t("common.discount")} value={`-${money(storedDiscount, cur, locale)}`} />
+                  <div className="a4-thanks">شكراً لاختياركم عمر أفندي</div>
+                  <div className="a4-branch">{receiptFooterLines.join(" ")}</div>
+                  {receiptPhone ? (
+                    <div className="a4-phone" dir="ltr">{receiptPhone}</div>
                   ) : null}
-                  {storedTax > 0 ? (
-                    <Row label={`${t("common.tax")} (${invoice.tax_rate}%)`} value={money(storedTax, cur, locale)} />
-                  ) : null}
-                  <div
-                    style={{
-                      display: "flex",
-                      justifyContent: "space-between",
-                      borderTop: "1.5px solid #151220",
-                      paddingTop: 8,
-                      marginTop: 2,
-                      fontSize: 14,
-                      fontWeight: 700,
-                    }}
-                  >
-                    <span>{t("common.total")}</span>
-                    <span>{money(receiptPaid, cur, locale)}</span>
-                  </div>
+                  <div className="a4-pill">{receiptShop || "عمر أفندي"}</div>
                 </div>
               </div>
-
-              {invoice.notes ? (
-                <div style={{ marginTop: 26, borderTop: "1px solid #ece9f2", paddingTop: 12 }}>
-                  <div style={{ fontSize: 8.5, letterSpacing: "0.14em", textTransform: "uppercase", color: "#918ba1", marginBottom: 5 }}>
-                    {t("invoices.notes")}
-                  </div>
-                  <div style={{ fontSize: 10.5, color: "#3a3448", lineHeight: 1.7 }}>{invoice.notes}</div>
-                </div>
-              ) : null}
-
-              <div style={{ marginTop: 30, fontSize: 9.5, color: "#918ba1", textAlign: "center" }}>{t("invoices.thanks")}</div>
             </div>
           ) : (
             <div className="thermal-wrap">
