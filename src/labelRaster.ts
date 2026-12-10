@@ -1,11 +1,10 @@
 import JsBarcode from "jsbarcode";
 import { rasterizeCanvas } from "./escpos";
+import { DOTS_PER_MM, labelGeometry } from "./labelGeometry";
 
 // A label sent straight to the printer is drawn as pixels for the same reason a
 // receipt is: text mode only carries single-byte code pages, so an Arabic
-// product name would come out blank. 203 DPI is 8 dots per mm.
-const DOTS_PER_MM = 203 / 25.4;
-
+// product name would come out blank.
 export type LabelRasterInput = {
   code: string;
   name: string;
@@ -61,73 +60,52 @@ const wrap = (ctx: CanvasRenderingContext2D, text: string, maxWidth: number, max
 };
 
 export async function buildLabelRaster(input: LabelRasterInput): Promise<Uint8Array> {
-  const width = Math.max(8, Math.round(input.widthMm * DOTS_PER_MM));
-  const height = Math.max(8, Math.round(input.heightMm * DOTS_PER_MM));
+  const image = await barcodeImage(input.code);
+  const modules = image ? Math.max(1, Math.round(image.width)) : 0;
+  const geo = labelGeometry({
+    widthMm: input.widthMm,
+    heightMm: input.heightMm,
+    modules: modules || 100,
+    hasSecondName: Boolean(input.secondName),
+  });
   const copies = Math.max(1, Math.min(20, Math.trunc(input.copies || 1)));
 
   const canvas = document.createElement("canvas");
-  canvas.width = width;
-  canvas.height = height;
+  canvas.width = geo.width;
+  canvas.height = geo.height;
   const ctx = canvas.getContext("2d");
   if (!ctx) throw new Error("no_canvas");
 
-  const pad = Math.round(width * 0.04);
-  const nameSize = Math.max(10, Math.round(height * 0.13));
-  const secondSize = Math.max(9, Math.round(height * 0.1));
-  const priceSize = Math.max(11, Math.round(height * 0.17));
-  const sizeSize = Math.max(8, Math.round(height * 0.09));
-  // A short sticker only carries one name line, so the bars keep the height a
-  // scanner needs.
-  const showSecondName = Boolean(input.secondName) && input.heightMm >= 35;
-
-  const image = await barcodeImage(input.code);
   const body: number[] = [0x1b, 0x40];
-
   for (let copy = 0; copy < copies; copy++) {
     ctx.fillStyle = "#ffffff";
-    ctx.fillRect(0, 0, width, height);
+    ctx.fillRect(0, 0, geo.width, geo.height);
     ctx.fillStyle = "#000000";
     ctx.textAlign = "center";
     ctx.textBaseline = "top";
 
-    // Name block, top.
-    let y = Math.round(height * 0.05);
-    ctx.font = `bold ${nameSize}px "Noto Naskh Arabic", "Segoe UI", Arial, sans-serif`;
-    for (const line of wrap(ctx, input.name, width - pad * 2, 2)) {
-      ctx.fillText(line, width / 2, y);
-      y += Math.round(nameSize * 1.15);
+    let y = geo.nameTop;
+    ctx.font = `bold ${geo.nameSize}px "Noto Naskh Arabic", "Segoe UI", Arial, sans-serif`;
+    for (const line of wrap(ctx, input.name, geo.width - geo.pad * 2, geo.nameLines)) {
+      ctx.fillText(line, geo.width / 2, y);
+      y += Math.round(geo.nameSize * 1.15);
     }
-    if (showSecondName && input.secondName) {
-      ctx.font = `${secondSize}px "Noto Naskh Arabic", "Segoe UI", Arial, sans-serif`;
-      ctx.fillText(input.secondName, width / 2, y);
-      y += Math.round(secondSize * 1.2);
+    if (geo.showSecondName && input.secondName) {
+      ctx.font = `${geo.secondSize}px "Noto Naskh Arabic", "Segoe UI", Arial, sans-serif`;
+      ctx.fillText(input.secondName, geo.width / 2, y);
     }
 
-    // Price and sizes, bottom, measured first so the barcode gets what is left.
-    let bottom = height - Math.round(height * 0.04);
-    if (input.sizes) bottom -= Math.round(sizeSize * 1.3);
-    const priceTop = bottom - Math.round(priceSize * 1.25);
-
-    const barcodeTop = y + Math.round(height * 0.02);
-    const barcodeHeight = Math.max(8, priceTop - barcodeTop - Math.round(height * 0.02));
     if (image) {
-      // The bars are stretched vertically on purpose: the module width has to
-      // come from the sticker width, or a 50 mm label ends up with a barcode
-      // narrower than the head can resolve.
-      // Whole dots per module: a thermal head prints dots 1:1, so a module that
-      // lands on 3.04 dots comes out as a mix of 3 and 4 and scans badly.
-      const modules = Math.max(1, Math.round(image.width));
-      const moduleDots = Math.max(1, Math.floor((width - pad * 2) / modules));
-      const drawWidth = Math.min(width - pad * 2, modules * moduleDots);
       ctx.imageSmoothingEnabled = false; // hard bar edges survive the 1-bit raster
-      ctx.drawImage(image, (width - drawWidth) / 2, barcodeTop, drawWidth, barcodeHeight);
+      ctx.drawImage(image, geo.drawLeft, geo.barcodeTop, geo.drawWidth, geo.barcodeHeight);
     }
 
-    ctx.font = `bold ${priceSize}px "Noto Naskh Arabic", "Segoe UI", Arial, sans-serif`;
-    ctx.fillText(`${input.price}`, width / 2, priceTop);
+    ctx.fillStyle = "#000000";
+    ctx.font = `bold ${geo.priceSize}px "Noto Naskh Arabic", "Segoe UI", Arial, sans-serif`;
+    ctx.fillText(input.price, geo.width / 2, geo.priceTop);
     if (input.sizes) {
-      ctx.font = `${sizeSize}px "Noto Naskh Arabic", "Segoe UI", Arial, sans-serif`;
-      ctx.fillText(input.sizes, width / 2, bottom);
+      ctx.font = `${geo.sizeSize}px "Noto Naskh Arabic", "Segoe UI", Arial, sans-serif`;
+      ctx.fillText(input.sizes, geo.width / 2, geo.sizesTop);
     }
 
     body.push(...rasterizeCanvas(canvas));
@@ -136,3 +114,5 @@ export async function buildLabelRaster(input: LabelRasterInput): Promise<Uint8Ar
 
   return new Uint8Array(body);
 }
+
+export const labelDotsPerMm = DOTS_PER_MM;
