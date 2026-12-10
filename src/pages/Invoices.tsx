@@ -11,13 +11,13 @@ import { directPrintSupported, printReceipt } from "../receipt";
 
 const STATUS_TONE: Record<string, string> = { draft: "soft", sent: "warn", paid: "ok", void: "danger" };
 
-export default function Invoices({ id }: { id?: string }) {
+export default function Invoices({ id, till = false }: { id?: string; till?: boolean }) {
   const { t, locale, currency, boot, can, navigate } = useApp();
   const toast = useToast();
   const [data, setData] = useState<any>(null);
   const [detail, setDetail] = useState<any>(null);
   const [loading, setLoading] = useState(true);
-  const [creating, setCreating] = useState(false);
+  const [creating, setCreating] = useState<boolean>(till);
   const [pdfBusy, setPdfBusy] = useState(false);
   const [shareBusy, setShareBusy] = useState(false);
   const [sendBusy, setSendBusy] = useState(false);
@@ -530,11 +530,7 @@ export default function Invoices({ id }: { id?: string }) {
           <Button icon="download" onClick={() => api.download("/api/export/invoices.csv", "invoices.csv")}>
             {t("common.exportCsv")}
           </Button>
-          {can("manage_finance") ? (
-            <Button icon="plus" variant="primary" onClick={() => setCreating(true)}>
-              {t("invoices.new")}
-            </Button>
-          ) : null}
+
         </div>
       </div>
 

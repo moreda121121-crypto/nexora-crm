@@ -482,10 +482,13 @@ function Routes({ path, navigate, boot, can }: { path: string; navigate: (p: str
       return <Tasks />;
     case "calendar":
       return <CalendarPage />;
+    // الكاشير and فاتورة جديدة are the same screen now: the nav item opens the
+    // till, which is the new-invoice form. The old cashier page is gone from the
+    // routes but /pos still resolves, so no bookmark or link 404s.
     case "pos":
-      return <POS />;
+      return <Invoices key="till" till />;
     case "invoices":
-      return <Invoices id={parts[1]} />;
+      return <Invoices key="archive" id={parts[1]} />;
     case "orders":
       return <Orders />;
     case "products":

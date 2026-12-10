@@ -283,7 +283,15 @@ export default function InvoicePrint({ id }: { id: string }) {
 
       <div className={`print-page ${format}`}>
         <div className="print-toolbar no-print">
-          <button className="btn btn-secondary btn-sm" onClick={() => window.close()}>
+          <button
+            className="btn btn-secondary btn-sm"
+            onClick={() => {
+              // طبع opens this page from the till, so closing it has to go back
+              // to the counter rather than leave him staring at a receipt page.
+              if (window.history.length > 1) window.history.back();
+              else window.close();
+            }}
+          >
             ← {t("common.close")}
           </button>
           <div style={{ marginInlineStart: "auto", display: "flex", gap: 8 }}>
