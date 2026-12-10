@@ -168,11 +168,14 @@ html[dir="rtl"] .nav-label { letter-spacing: 0; }
 .page { padding: 26px 32px 56px; max-width: 1440px; width: 100%; margin: 0 auto; animation: rise 0.3s var(--ease); }
 
 /* ── page header ──────────────────────────────────────────────────────── */
-.page-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 24px; margin-bottom: 18px; }
+.page-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 24px; margin-bottom: 18px; flex-wrap: wrap; }
+/* The action row grew past the width a title needs, so the title was squeezed to
+   one word per line. Give it room and let the buttons wrap instead. */
+.page-head > div:first-child { flex: 1 1 260px; min-width: 0; }
 .page-title { font-size: 30px; font-weight: 600; letter-spacing: -0.025em; line-height: 1.15; }
 html[dir="rtl"] .page-title { letter-spacing: 0; font-size: 28px; }
 .page-sub { font-size: 13.5px; color: var(--muted); margin-top: 6px; }
-.page-actions { display: flex; align-items: center; gap: 8px; flex: none; }
+.page-actions { display: flex; align-items: center; gap: 8px; flex: 0 1 auto; flex-wrap: wrap; justify-content: flex-end; }
 
 /* ── buttons ──────────────────────────────────────────────────────────── */
 .btn {

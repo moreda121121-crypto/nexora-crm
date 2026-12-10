@@ -361,13 +361,15 @@ export default function Invoices({ id }: { id?: string }) {
             <div>
               <div className="inv-label">{t("invoices.billTo")}</div>
               <div style={{ fontSize: 13, lineHeight: 1.7 }}>
-                <strong>{invoice.contact_name}</strong>
+                {/* A deleted customer leaves these empty, and a lone "إلى" reads like
+                    a broken card. */}
+                <strong>{invoice.contact_name || "—"}</strong>
                 <br />
                 {invoice.company_name || ""}
                 <br />
-                {invoice.contact_email}
+                {invoice.contact_email || ""}
                 <br />
-                {invoice.contact_phone}
+                {invoice.contact_phone || ""}
               </div>
             </div>
           </div>
