@@ -560,7 +560,7 @@ export const routes: Route[] = [
       if (!(await can(env, user, "edit_records"))) return fail("forbidden", 403);
       // The company field on the edit form sends a name, not an id: resolve it
       // the same way create does so editing it actually sticks.
-      if (body && body.company_name !== undefined && body.company_id === undefined) {
+      if (body && body.company_name !== undefined && (body.company_id === undefined || body.company_id === null)) {
         const cname = String(body.company_name || "").trim();
         if (!cname) body.company_id = null;
         else {
