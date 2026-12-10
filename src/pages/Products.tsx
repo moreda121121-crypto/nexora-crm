@@ -3,6 +3,9 @@ import { api, money, num } from "../api";
 import { useApp } from "../App";
 import { Button, EmptyState, Field, Icon, Input, Modal, Pill, Select, Spinner, Textarea, useToast } from "../ui";
 import { buildLabelEscPos, printViaSerial, printViaUsb, serialPrintSupported, usbPrintSupported } from "../escpos";
+import { labelPrinters, printerById } from "../printers";
+
+const PRESETS = ["50x30", "60x40", "70x40", "80x50", "40x30"];
 
 type Photo = string;
 type Form = {
@@ -210,7 +213,8 @@ export default function Products() {
   const [busyPhoto, setBusyPhoto] = useState(false);
   const [labelFor, setLabelFor] = useState<any>(null);
   const [labelCopies, setLabelCopies] = useState("1");
-  const [labelSize, setLabelSize] = useState(() => localStorage.getItem("nx_label_size_v2") || "80x50");
+  const [labelSize, setLabelSize] = useState(() => localStorage.getItem("nx_label_size_v3") || "50x30");
+  const [labelPrinter, setLabelPrinter] = useState(() => localStorage.getItem("nx_label_printer") || "xp-235b");
   const [sizeFor, setSizeFor] = useState<any>(null);
   const [sizeDraft, setSizeDraft] = useState<Record<string, string>>({});
   const [sizeSaving, setSizeSaving] = useState(false);
@@ -405,6 +409,13 @@ export default function Products() {
   };
 
   const [labelW, labelH] = labelSize.split("x").map(Number);
+  const labelPrinterModel = printerById(labelPrinter);
+  const printerMax = labelPrinterModel?.maxWidthMm ?? 60;
+  const setSize = (w: number, h: number) => {
+    const next = `${w}x${h}`;
+    setLabelSize(next);
+    localStorage.setItem("nx_label_size_v3", next);
+  };
 
   const openLabel = (product: any) => {
     setLabelFor(product);
@@ -413,7 +424,7 @@ export default function Products() {
 
   const printInBrowser = () => {
     if (!labelFor) return;
-    localStorage.setItem("nx_label_size_v2", labelSize);
+    localStorage.setItem("nx_label_size_v3", labelSize);
     const copies = Math.max(1, Math.min(20, Number(labelCopies) || 1));
     window.open(`/print/label/${labelFor.id}?w=${labelW}&h=${labelH}&copies=${copies}&auto=1`, "_blank", "width=560,height=460");
     setLabelFor(null);
@@ -430,6 +441,7 @@ export default function Products() {
         currency: labelFor.currency || currency,
         sizes: (labelFor.sizes || []).join(" "),
         copies: Math.max(1, Math.min(20, Number(labelCopies) || 1)),
+        widthMm: labelW,
       });
       if (usbPrintSupported()) await printViaUsb(bytes);
       else if (serialPrintSupported()) await printViaSerial(bytes);
@@ -749,24 +761,47 @@ export default function Products() {
         }
       >
         <div className="form-grid">
+          <Field label={t("label.printer")} hint={t("label.printerHint")}>
+            <Select
+              value={labelPrinter}
+              onChange={(e) => {
+                setLabelPrinter(e.target.value);
+                localStorage.setItem("nx_label_printer", e.target.value);
+              }}
+              options={labelPrinters().map((p) => ({ value: p.id, label: p.name }))}
+            />
+          </Field>
           <Field label={t("label.size")} hint={t("label.sizeHint")}>
             <Select
-              value={labelSize}
+              value={PRESETS.includes(labelSize) ? labelSize : "custom"}
               onChange={(e) => {
-                setLabelSize(e.target.value);
-                localStorage.setItem("nx_label_size_v2", e.target.value);
+                const v = e.target.value;
+                if (v === "custom") return;
+                const [w, h] = v.split("x").map(Number);
+                setSize(w, h);
               }}
               options={[
-                { value: "80x50", label: t("label.size80x50") },
-                { value: "70x40", label: t("label.size70x40") },
-                { value: "40x30", label: t("label.size40x30") },
-                { value: "50x30", label: t("label.size50x30") },
+                ...PRESETS.map((v) => ({ value: v, label: t(`label.size${v}`) })),
+                { value: "custom", label: t("label.custom") },
               ]}
             />
+          </Field>
+          <Field label={t("label.width")}>
+            <Input type="number" min="20" max="108" value={String(labelW)}
+              onChange={(e) => setSize(Math.max(20, Math.min(108, Number(e.target.value) || 20)), labelH)} />
+          </Field>
+          <Field label={t("label.height")}>
+            <Input type="number" min="15" max="150" value={String(labelH)}
+              onChange={(e) => setSize(labelW, Math.max(15, Math.min(150, Number(e.target.value) || 15)))} />
           </Field>
           <Field label={t("label.copiesLabel")}>
             <Input type="number" min="1" max="20" value={labelCopies} onChange={(e) => setLabelCopies(e.target.value)} />
           </Field>
+          {labelW > printerMax ? (
+            <div className="span-2 small" style={{ color: "#b42318", fontWeight: 600 }}>
+              {t("label.tooWide")} {labelPrinterModel?.name} ({labelPrinterModel?.minWidthMm}-{printerMax} mm)
+            </div>
+          ) : null}
           <div className="span-2 small muted">{t("label.hint")}</div>
         </div>
       </Modal>

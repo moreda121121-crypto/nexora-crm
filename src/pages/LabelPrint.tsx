@@ -35,17 +35,33 @@ export default function LabelPrint({ id }: { id: string }) {
 
   useEffect(() => {
     if (!product) return;
+    // A 203 DPI head needs about three dots per module and ten modules of quiet
+    // zone on each side, so the module width is measured against the sticker
+    // rather than fixed: the same code has to scan on 40 mm and on 80 mm.
+    const padMm = 1.4 * (height / 30);
+    const availMm = Math.max(10, width - padMm * 2);
+    const barMm = Math.max(6, Math.min(height * 0.42, height - 12));
     svgRefs.current.forEach((node) => {
       if (!node) return;
+      const code = String(product.code || product.id);
+      let modules = 100;
       try {
-        JsBarcode(node, String(product.code || product.id), {
+        JsBarcode(node, code, { format: "CODE128", displayValue: false, margin: 0, width: 1, height: 10 });
+        modules = Math.max(1, Math.round(node.getBBox().width));
+      } catch {
+        /* measure failed; fall through with the estimate */
+      }
+      const moduleMm = availMm / (modules + 20);
+      const modulePx = Math.max(0.6, moduleMm * (96 / 25.4));
+      try {
+        JsBarcode(node, code, {
           format: "CODE128",
           displayValue: true,
-          fontSize: 14,
-          textMargin: 1,
-          margin: 0,
-          height: 46,
-          width: 1.6,
+          fontSize: Math.max(7, Math.round(modulePx * 10)),
+          textMargin: 0,
+          margin: 10 * modulePx,
+          height: Math.round(barMm * (96 / 25.4)),
+          width: modulePx,
           background: "#ffffff",
           lineColor: "#000000",
         });
@@ -77,11 +93,11 @@ export default function LabelPrint({ id }: { id: string }) {
       border: 1px solid #ddd;
     }
     .label:last-child { page-break-after: auto; break-after: auto; }
-    .label-name { font-size: ${(2.8 * k).toFixed(2)}mm; font-weight: 700; line-height: 1.15; max-height: ${(5.6 * k).toFixed(2)}mm; overflow: hidden; }
+    .label-name { font-size: ${(2.8 * k).toFixed(2)}mm; font-weight: 700; line-height: 1.15; max-height: ${(6.4 * k).toFixed(2)}mm; overflow: hidden; }
     .label-name span { display: block; font-size: ${(2.2 * k).toFixed(2)}mm; font-weight: 500; }
     .label-barcode { width: 100%; display: flex; justify-content: center; direction: ltr; }
-    .label-barcode svg { width: 100%; height: auto; max-height: ${Math.max(7, Math.round(height * 0.42))}mm; }
-    .label-foot { display: flex; align-items: baseline; gap: 2mm; font-size: ${(3.6 * k).toFixed(2)}mm; font-weight: 800; letter-spacing: -0.01em; }
+    .label-barcode svg { max-width: 100%; height: auto; max-height: ${Math.max(7, Math.round(height * 0.42))}mm; }
+    .label-foot { flex: 0 0 auto; display: flex; align-items: baseline; gap: 2mm; font-size: ${(3.6 * k).toFixed(2)}mm; font-weight: 800; letter-spacing: -0.01em; }
     .label-sizes { font-size: ${(2.1 * k).toFixed(2)}mm; letter-spacing: 0.04em; text-transform: uppercase; }
   `;
 

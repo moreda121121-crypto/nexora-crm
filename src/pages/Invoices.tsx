@@ -4,6 +4,8 @@ import { useApp } from "../App";
 import { Button, ConfirmButton, EmptyState, Field, Icon, Input, Logo, Modal, Pill, Select, Spinner, Textarea, useToast } from "../ui";
 import Attachments from "../Attachments";
 import { downloadInvoicePdf } from "../pdf";
+import { openDrawer } from "../escpos";
+import { directPrintSupported, printReceipt } from "../receipt";
 
 const STATUS_TONE: Record<string, string> = { draft: "soft", sent: "warn", paid: "ok", void: "danger" };
 
@@ -17,6 +19,8 @@ export default function Invoices({ id }: { id?: string }) {
   const [pdfBusy, setPdfBusy] = useState(false);
   const [shareBusy, setShareBusy] = useState(false);
   const [sendBusy, setSendBusy] = useState(false);
+  const [directBusy, setDirectBusy] = useState(false);
+  const [drawerBusy, setDrawerBusy] = useState(false);
   const [contacts, setContacts] = useState<any[]>([]);
   const [products, setProducts] = useState<any[]>([]);
   const [form, setForm] = useState<any>({
@@ -135,6 +139,52 @@ export default function Invoices({ id }: { id?: string }) {
     }
   };
 
+  // The receipt goes to the printer as pixels, with the drawer kick in front of
+  // it, so a cash sale opens the drawer in the same action as the print.
+  const receiptLines = (data: any) => {
+    const { invoice, items, totals, settings } = data;
+    const cur = invoice.currency;
+    const lines: any[] = [];
+    lines.push({ text: settings.workspace_name || "NEXORA", size: 30, bold: true, align: "center" });
+    if (settings.storefront_whatsapp) lines.push({ text: String(settings.storefront_whatsapp), size: 20, align: "center" });
+    lines.push({ text: invoice.number, size: 26, bold: true, align: "center", gap: 6 });
+    lines.push({ text: fmtDate(invoice.issue_date), size: 20, align: "center", gap: 10 });
+    for (const it of items || []) {
+      const variant = it.variant ? ` (${it.variant})` : "";
+      lines.push({ text: `${it.qty} x ${it.description}${variant}`, size: 21 });
+      lines.push({ text: money(Number(it.qty) * Number(it.unit_price), cur, locale), size: 19, align: "right" });
+    }
+    lines.push({ text: `${t("common.subtotal")}: ${money(totals.subtotal, cur, locale)}`, size: 20, align: "right", gap: 8 });
+    lines.push({ text: `${t("common.tax")} ${invoice.tax_rate}%: ${money(totals.tax, cur, locale)}`, size: 20, align: "right" });
+    lines.push({ text: `${t("common.total")}: ${money(totals.total, cur, locale)}`, size: 26, bold: true, align: "right", gap: 8 });
+    return lines;
+  };
+
+  const printDirect = async (invoiceId: string) => {
+    setDirectBusy(true);
+    try {
+      const data = detail?.invoice?.id === invoiceId ? detail : await api.get<any>(`/api/invoices/${invoiceId}`);
+      await printReceipt(receiptLines(data));
+      toast.push(t("invoices.receiptSent"));
+    } catch (e: any) {
+      toast.push(e?.message === "no_transport" ? t("invoices.directUnsupported") : t("invoices.directFailed"), "error");
+    } finally {
+      setDirectBusy(false);
+    }
+  };
+
+  const kickDrawer = async () => {
+    setDrawerBusy(true);
+    try {
+      await openDrawer();
+      toast.push(t("invoices.drawerSent"));
+    } catch {
+      toast.push(t("invoices.directFailed"), "error");
+    } finally {
+      setDrawerBusy(false);
+    }
+  };
+
   const voidInvoice = async (invoiceId: string) => {
     try {
       await api.patch(`/api/invoices/${invoiceId}`, { status: "void" });
@@ -208,6 +258,16 @@ export default function Invoices({ id }: { id?: string }) {
             <Button icon="printer" variant="primary" onClick={() => print(invoice.id, "thermal")}>
               {t("invoices.printThermal")}
             </Button>
+            {directPrintSupported() ? (
+              <>
+                <Button icon="printer" loading={directBusy} onClick={() => printDirect(invoice.id)}>
+                  {t("invoices.printThermalUsb")}
+                </Button>
+                <Button icon="drawer" variant="ghost" loading={drawerBusy} onClick={kickDrawer}>
+                  {t("invoices.openDrawer")}
+                </Button>
+              </>
+            ) : null}
             {invoice.status !== "void" && can("manage_finance") ? (
               <ConfirmButton
                 icon="close"

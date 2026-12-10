@@ -5,6 +5,7 @@
 
 export type LabelData = {
   code: string;
+  widthMm?: number;
   name: string;
   price: string;
   currency: string;
@@ -29,7 +30,10 @@ export function buildLabelEscPos(label: LabelData): Uint8Array {
 
   for (let i = 0; i < copies; i++) {
     push(0x1b, 0x40); // ESC @ reset
-    push(0x1d, 0x57, 0x40, 0x02); // GS W 64,2: print area 576 dots = 72 mm on an 80 mm head
+    // Print area in dots at 203 DPI, capped to the sticker so a 50 mm label is
+    // not laid out for an 80 mm head (the XP-235B takes 20-60 mm).
+    const dots = Math.max(160, Math.min(576, Math.round((label.widthMm || 80) * (203 / 25.4))));
+    push(0x1d, 0x57, dots & 0xff, (dots >> 8) & 0xff); // GS W nL nH
     push(0x1b, 0x61, 0x01); // center
     push(0x1d, 0x48, 0x02); // HRI below the barcode
     push(0x1d, 0x66, 0x00); // font A
@@ -52,6 +56,19 @@ export function buildLabelEscPos(label: LabelData): Uint8Array {
     push(0x1d, 0x56, 0x42, 0x00); // GS V 66 0: feed to the cutter and cut
   }
   return new Uint8Array(chunks.flat());
+}
+
+// ESC p m t1 t2: pin 2 fires for 50 ms, then waits 500 ms. That is the pulse a
+// 24V/1A drawer port on the XP-S200M expects.
+export function buildDrawerKick(): Uint8Array {
+  return new Uint8Array([0x1b, 0x40, 0x1b, 0x70, 0x00, 0x19, 0xfa]);
+}
+
+export async function openDrawer(): Promise<void> {
+  const bytes = buildDrawerKick();
+  if (usbPrintSupported()) await printViaUsb(bytes);
+  else if (serialPrintSupported()) await printViaSerial(bytes);
+  else throw new Error("no_transport");
 }
 
 export const usbPrintSupported = () =>
