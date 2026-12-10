@@ -337,6 +337,7 @@ export default function InvoicePrint({ id }: { id: string }) {
         .thermal .r-box-head { background: #000; color: #fff; font-size: 2.6mm; font-weight: 700; text-align: center; padding: 0.8mm 0; border-radius: 1mm 1mm 0 0; }
         .thermal .r-box-amount { font-size: 3.9mm; font-weight: 800; text-align: center; padding: 1mm 0 0.6mm; white-space: nowrap; }
         .thermal .r-box-line { display: flex; justify-content: space-between; gap: 1mm; font-size: 2.3mm; font-weight: 600; padding: 0.3mm 1.5mm; }
+        .thermal .r-shop { background: #000; color: #fff; border-radius: 99mm; width: 34mm; margin: 1.6mm auto 0.6mm; padding: 0.8mm 0; text-align: center; }
         .thermal .r-thanks { text-align: center; font-size: 3.4mm; font-weight: 800; margin-top: 2mm; padding-bottom: 1mm; }
         .thermal .r-footer { text-align: center; font-size: 2.5mm; font-weight: 600; line-height: 1.5; padding: 1mm 0 1.5mm; border-top: 0.125mm solid #000; margin-top: 1mm; }
         .thermal .r-shop { font-weight: 800; font-size: 2.625mm; margin-top: 0.625mm; }
@@ -541,7 +542,6 @@ export default function InvoicePrint({ id }: { id: string }) {
                   </div>
                 </div>
                 <div className="r-thanks">شكراً لاختياركم عمر أفندي</div>
-              </div>
               <div className="r-footer">
                 {receiptFooterLines.map((line: string, index: number) => (
                   <div key={index}>{line}</div>
@@ -553,6 +553,7 @@ export default function InvoicePrint({ id }: { id: string }) {
                   </div>
                 ) : null}
               </div>
+                </div>
               </div>
             </div>
           )}
