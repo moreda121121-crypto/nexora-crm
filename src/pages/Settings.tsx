@@ -321,7 +321,12 @@ export default function Settings() {
               </div>
             </Field>
             <Field label={t("settings.storefrontWhatsapp")}>
-              <Input value={settings.storefront_whatsapp || ""} disabled={!editable} onChange={(e) => setSettings({ ...settings, storefront_whatsapp: e.target.value })} />
+              <Input
+                value={settings.storefront_whatsapp || ""}
+                disabled={!editable}
+                dir="ltr"
+                onChange={(e) => setSettings({ ...settings, storefront_whatsapp: e.target.value })}
+              />
             </Field>
             <Field label={t("settings.storefrontProducts")} hint={t("settings.storefrontProductsHint")} className="span-2">
               <div className="row" style={{ gap: 8 }}>

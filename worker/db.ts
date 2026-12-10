@@ -479,6 +479,16 @@ const rebuild = (table: string, definition: string) => {
 
 export const MIGRATIONS: Migration[] = [
   {
+    // Clothing shops count stock per size, not per item, and a sale line has to
+    // say which size left the shelf.
+    version: 8,
+    name: "size_stock_and_line_variant",
+    statements: [
+      "ALTER TABLE products ADD COLUMN size_stock TEXT DEFAULT '{}'",
+      "ALTER TABLE invoice_items ADD COLUMN variant TEXT",
+    ],
+  },
+  {
     version: 7,
     name: "invoice_line_products",
     statements: [

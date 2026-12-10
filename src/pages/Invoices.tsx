@@ -248,6 +248,7 @@ export default function Invoices({ id }: { id?: string }) {
                   <td>
                     {locale === "ar" && it.description_ar ? it.description_ar : it.description}
                     {it.product_id ? <span className="small muted"> · {t("invoices.fromStock")}</span> : null}
+                    {it.variant ? <span className="small muted"> · {it.variant}</span> : null}
                   </td>
                   <td className="num">{it.qty}</td>
                   <td className="num">{money(it.unit_price, invoice.currency, locale)}</td>
@@ -400,31 +401,59 @@ export default function Invoices({ id }: { id?: string }) {
           <div className="items-editor">
             {(form.items as any[]).map((item, idx) => (
               <div className="item-row inv-item" key={idx}>
-                <Select
-                  value={item.product_id || ""}
-                  onChange={(e) => {
-                    const productId = e.target.value;
-                    const product = products.find((p: any) => p.id === productId);
-                    const items = [...form.items];
-                    items[idx] = product
-                      ? {
-                          ...item,
-                          product_id: product.id,
-                          description: locale === "ar" && product.name_ar ? product.name_ar : product.name,
-                          description_ar: product.name_ar || "",
-                          unit_price: Number(product.price || 0),
-                        }
-                      : { ...item, product_id: "", description_ar: "" };
-                    setForm({ ...form, items });
-                  }}
-                  options={[
-                    { value: "", label: t("invoices.typedLine") },
-                    ...products.map((p: any) => ({
-                      value: p.id,
-                      label: `${p.code} · ${locale === "ar" && p.name_ar ? p.name_ar : p.name}${Number(p.stock) > 0 ? ` (${p.stock})` : ""}`,
-                    })),
-                  ]}
-                />
+                <div className="inv-product">
+                  <Select
+                    value={item.product_id || ""}
+                    onChange={(e) => {
+                      const productId = e.target.value;
+                      const product = products.find((p: any) => p.id === productId);
+                      const items = [...form.items];
+                      items[idx] = product
+                        ? {
+                            ...item,
+                            product_id: product.id,
+                            variant: "",
+                            description: locale === "ar" && product.name_ar ? product.name_ar : product.name,
+                            description_ar: product.name_ar || "",
+                            unit_price: Number(product.price || 0),
+                          }
+                        : { ...item, product_id: "", variant: "", description_ar: "" };
+                      setForm({ ...form, items });
+                    }}
+                    options={[
+                      { value: "", label: t("invoices.typedLine") },
+                      ...products.map((p: any) => ({
+                        value: p.id,
+                        label: `${p.code} · ${locale === "ar" && p.name_ar ? p.name_ar : p.name}${Number(p.stock) > 0 ? ` (${p.stock})` : ""}`,
+                      })),
+                    ]}
+                  />
+                  {(() => {
+                    // A clothing item is sold in a size, and the size is what leaves
+                    // the shelf, so a picked stock line asks for it.
+                    const picked = products.find((p: any) => p.id === item.product_id);
+                    const sizes: string[] = picked?.sizes || [];
+                    if (!sizes.length) return null;
+                    const sizeStock = picked?.size_stock || {};
+                    return (
+                      <Select
+                        value={item.variant || ""}
+                        onChange={(e) => {
+                          const items = [...form.items];
+                          items[idx] = { ...item, variant: e.target.value };
+                          setForm({ ...form, items });
+                        }}
+                        options={[
+                          { value: "", label: t("invoices.sizeNone") },
+                          ...sizes.map((size) => ({
+                            value: size,
+                            label: sizeStock[size] !== undefined ? `${size} · ${sizeStock[size]}` : size,
+                          })),
+                        ]}
+                      />
+                    );
+                  })()}
+                </div>
                 <Input
                   value={item.description}
                   placeholder={t("invoices.description")}
@@ -468,7 +497,7 @@ export default function Invoices({ id }: { id?: string }) {
             variant="ghost"
             icon="plus"
             style={{ marginTop: 8 }}
-            onClick={() => setForm({ ...form, items: [...form.items, { description: "", qty: 1, unit_price: 0, product_id: "" }] })}
+            onClick={() => setForm({ ...form, items: [...form.items, { description: "", qty: 1, unit_price: 0, product_id: "", variant: "" }] })}
           >
             {t("invoices.addItem")}
           </Button>

@@ -34,10 +34,35 @@ const shape = (row: any) => {
     low_stock: num(row.low_stock, 3),
     active: Number(row.active) === 1,
     sizes: safeJson<string[]>(row.sizes, []),
+    size_stock: safeJson<Record<string, number>>(row.size_stock, {}),
     colours: safeJson<any[]>(row.colours, []),
     photos: safeJson<string[]>(row.photos, []),
   };
 };
+
+// A clothing item's stock lives per size: {"M": 4, "L": 2}. The products.stock
+// column stays the total so every count, filter and low-stock rule keeps working,
+// and it is always recomputed from the sizes so the two can never disagree.
+function cleanSizeStock(value: unknown, sizes: string[]): Record<string, number> {
+  const out: Record<string, number> = {};
+  if (!sizes.length || !value || typeof value !== "object" || Array.isArray(value)) return out;
+  for (const size of sizes) {
+    const raw = (value as Record<string, unknown>)[size];
+    if (raw === undefined || raw === null || raw === "") continue;
+    out[size] = whole(raw);
+  }
+  return out;
+}
+
+const sizeStockTotal = (map: Record<string, number>) => Object.values(map).reduce((sum, n) => sum + n, 0);
+
+// Sizes can be added or removed after stock was counted, so the map is re-cut to
+// the size list every time either one changes.
+function pruneSizeStock(map: Record<string, number>, sizes: string[]): Record<string, number> {
+  const out: Record<string, number> = {};
+  for (const size of sizes) if (map[size] !== undefined) out[size] = map[size];
+  return out;
+}
 
 // An item code is generated from a workspace prefix plus the next free number:
 // NX-0001, NX-0002, ... Nobody types a code, and two items never share one.
@@ -144,16 +169,19 @@ export const routes5: Route[] = [
       const clash = await one<{ id: string }>(env, "SELECT id FROM products WHERE upper(code) = ?", [code]);
       if (clash) return fail("code_taken", 409);
       const id = uid("prd");
+      const sizes = cleanSizes(body?.sizes);
+      const sizeStock = cleanSizeStock(body?.size_stock, sizes);
+      const stock = Object.keys(sizeStock).length ? sizeStockTotal(sizeStock) : whole(body?.stock);
       await exec(
         env,
-        `INSERT INTO products (id,code,name,name_ar,category,description,description_ar,price,cost,currency,stock,low_stock,sizes,colours,photos,active,notes,created_at,updated_at,is_demo)
-         VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,0)`,
+        `INSERT INTO products (id,code,name,name_ar,category,description,description_ar,price,cost,currency,stock,low_stock,sizes,size_stock,colours,photos,active,notes,created_at,updated_at,is_demo)
+         VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,0)`,
         [
           id, code, name, text(body?.name_ar, 160), text(body?.category, 80),
           text(body?.description, 600), text(body?.description_ar, 600),
           Math.max(0, num(body?.price)), Math.max(0, num(body?.cost)), text(body?.currency, 8) || "EGP",
-          whole(body?.stock), whole(body?.low_stock) || 3,
-          JSON.stringify(cleanSizes(body?.sizes)), JSON.stringify(cleanColours(body?.colours)),
+          stock, whole(body?.low_stock) || 3,
+          JSON.stringify(sizes), JSON.stringify(sizeStock), JSON.stringify(cleanColours(body?.colours)),
           JSON.stringify(cleanPhotos(body?.photos)), Number(body?.active) === 0 ? 0 : 1,
           text(body?.notes, 600), nowIso(), nowIso(),
         ]
@@ -199,9 +227,28 @@ export const routes5: Route[] = [
       if (body?.price !== undefined) set("price", Math.max(0, num(body.price)));
       if (body?.cost !== undefined) set("cost", Math.max(0, num(body.cost)));
       if (body?.currency !== undefined) set("currency", text(body.currency, 8) || "EGP");
-      if (body?.stock !== undefined) set("stock", whole(body.stock));
+      const existingSizes = safeJson<string[]>(existing.sizes, []);
+      const existingSizeStock = safeJson<Record<string, number>>(existing.size_stock, {});
+      const nextSizes = body?.sizes !== undefined ? cleanSizes(body.sizes) : existingSizes;
+      if (body?.sizes !== undefined) set("sizes", JSON.stringify(nextSizes));
+      if (body?.size_stock !== undefined) {
+        const sizeStock = cleanSizeStock(body.size_stock, nextSizes);
+        set("size_stock", JSON.stringify(sizeStock));
+        // An empty split means "not counted per size yet", which must not wipe the
+        // total the item already has.
+        if (Object.keys(sizeStock).length) set("stock", sizeStockTotal(sizeStock));
+        else if (body?.stock !== undefined) set("stock", whole(body.stock));
+      } else if (body?.sizes !== undefined) {
+        const pruned = pruneSizeStock(existingSizeStock, nextSizes);
+        set("size_stock", JSON.stringify(pruned));
+        if (Object.keys(pruned).length) set("stock", sizeStockTotal(pruned));
+      } else if (body?.stock !== undefined) {
+        // Once a size split exists the total is derived from it, so a bare total
+        // would silently drift away from the per-size numbers.
+        if (Object.keys(existingSizeStock).length) return fail("stock_is_per_size", 409);
+        set("stock", whole(body.stock));
+      }
       if (body?.low_stock !== undefined) set("low_stock", whole(body.low_stock));
-      if (body?.sizes !== undefined) set("sizes", JSON.stringify(cleanSizes(body.sizes)));
       if (body?.colours !== undefined) set("colours", JSON.stringify(cleanColours(body.colours)));
       if (body?.photos !== undefined) set("photos", JSON.stringify(cleanPhotos(body.photos)));
       if (body?.active !== undefined) set("active", Number(body.active) === 0 ? 0 : 1);
@@ -229,7 +276,23 @@ export const routes5: Route[] = [
       if (!(await can(env, user, "manage_products"))) return fail("forbidden", 403);
       const row = await one<any>(env, "SELECT * FROM products WHERE id = ? AND deleted_at IS NULL", [params.id]);
       if (!row) return fail("not_found", 404);
+      const sizes = safeJson<string[]>(row.sizes, []);
+      const sizeStock = safeJson<Record<string, number>>(row.size_stock, {});
       const before = num(row.stock);
+      const size = text(body?.size, 16);
+      if (size && sizes.length) {
+        const key = sizes.find((s) => s.toLowerCase() === size.toLowerCase());
+        if (!key) return fail("unknown_size", 422);
+        const next = body?.stock !== undefined
+          ? whole(body.stock)
+          : Math.max(0, Number(sizeStock[key] || 0) + Math.trunc(num(body?.delta)));
+        const nextMap = { ...sizeStock, [key]: next };
+        const total = sizeStockTotal(nextMap);
+        await exec(env, "UPDATE products SET stock = ?, size_stock = ?, updated_at = ? WHERE id = ?", [total, JSON.stringify(nextMap), nowIso(), params.id]);
+        await audit(env, user.id, "product.stock", "product", params.id, `${row.code} ${key} ${Number(sizeStock[key] || 0)} -> ${next}`);
+        return json({ ok: true, stock: total, size, size_stock: nextMap, delta: total - before });
+      }
+      if (Object.keys(sizeStock).length) return fail("size_required", 422);
       const next = body?.stock !== undefined ? whole(body.stock) : Math.max(0, before + Math.trunc(num(body?.delta)));
       await exec(env, "UPDATE products SET stock = ?, updated_at = ? WHERE id = ?", [next, nowIso(), params.id]);
       const delta = next - before;
@@ -237,6 +300,55 @@ export const routes5: Route[] = [
         await audit(env, user.id, "product.stock", "product", params.id, `${row.code} stock ${before} -> ${next}`);
       }
       return json({ ok: true, stock: next, delta });
+    },
+  },
+  {
+    // A shop's opening stock arrives as a spreadsheet, not one item at a time.
+    // The browser parses the CSV and posts clean rows here; codes are generated
+    // for any row that does not carry one, and a duplicate code is reported back
+    // instead of overwriting an item that is already selling.
+    method: "POST",
+    path: "/api/products/import",
+    handler: async ({ env, user, body }) => {
+      requireUser({ env, user } as Ctx);
+      if (!(await can(env, user, "manage_products"))) return fail("forbidden", 403);
+      const rows: any[] = Array.isArray(body?.rows) ? body.rows.slice(0, 500) : [];
+      if (!rows.length) return fail("rows_required");
+      const codes: string[] = [];
+      const skipped: { name: string; reason: string }[] = [];
+      for (const row of rows) {
+        const name = text(row?.name, 160);
+        if (!name) {
+          skipped.push({ name: text(row?.code, 32) || "", reason: "name_required" });
+          continue;
+        }
+        const code = text(row?.code, 32).toUpperCase() || (await nextCode(env));
+        const clash = await one<{ id: string }>(env, "SELECT id FROM products WHERE upper(code) = ?", [code]);
+        if (clash) {
+          skipped.push({ name, reason: "code_taken" });
+          continue;
+        }
+        const sizes = cleanSizes(row?.sizes);
+        const sizeStock = cleanSizeStock(row?.size_stock, sizes);
+        const stock = Object.keys(sizeStock).length ? sizeStockTotal(sizeStock) : whole(row?.stock);
+        const id = uid("prd");
+        await exec(
+          env,
+          `INSERT INTO products (id,code,name,name_ar,category,description,description_ar,price,cost,currency,stock,low_stock,sizes,size_stock,colours,photos,active,notes,created_at,updated_at,is_demo)
+           VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,0)`,
+          [
+            id, code, name, text(row?.name_ar, 160), text(row?.category, 80),
+            text(row?.description, 600), text(row?.description_ar, 600),
+            Math.max(0, num(row?.price)), Math.max(0, num(row?.cost)), text(row?.currency, 8) || "EGP",
+            stock, whole(row?.low_stock) || 3,
+            JSON.stringify(sizes), JSON.stringify(sizeStock), JSON.stringify(cleanColours(row?.colours)),
+            "[]", 1, text(row?.notes, 600), nowIso(), nowIso(),
+          ]
+        );
+        codes.push(code);
+      }
+      if (codes.length) await audit(env, user.id, "product.import", "product", "", `imported ${codes.length} product(s)`);
+      return json({ created: codes.length, codes, skipped }, 201);
     },
   },
   {

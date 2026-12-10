@@ -148,7 +148,11 @@ export default function InvoicePublic({ token }: { token: string }) {
             <div className="small muted">{c.billedTo}</div>
             <div style={{ fontWeight: 600, marginTop: 2 }}>{invoice.contact_name || invoice.company_name || "—"}</div>
             {invoice.contact_email ? <div className="small muted">{invoice.contact_email}</div> : null}
-            {invoice.contact_phone ? <div className="small muted">{invoice.contact_phone}</div> : null}
+            {invoice.contact_phone ? (
+              <div className="small muted" dir="ltr">
+                {invoice.contact_phone}
+              </div>
+            ) : null}
             {invoice.company_name && invoice.contact_name ? <div className="small muted">{invoice.company_name}</div> : null}
           </div>
         </div>
@@ -180,7 +184,10 @@ export default function InvoicePublic({ token }: { token: string }) {
           <tbody>
             {items.map((it: any) => (
               <tr key={it.id}>
-                <td>{rtl && it.description_ar ? it.description_ar : it.description}</td>
+                <td>
+                  {rtl && it.description_ar ? it.description_ar : it.description}
+                  {it.variant ? <span style={{ color: "#6b6480" }}> · {it.variant}</span> : null}
+                </td>
                 <td style={{ textAlign: rtl ? "left" : "right" }}>{Number(it.qty || 0)}</td>
                 <td style={{ textAlign: rtl ? "left" : "right" }}>{money(it.unit_price)}</td>
                 <td style={{ textAlign: rtl ? "left" : "right", fontWeight: 600 }}>{money(Number(it.qty || 0) * Number(it.unit_price || 0))}</td>

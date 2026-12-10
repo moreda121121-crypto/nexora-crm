@@ -106,7 +106,7 @@ export default function InvoicePrint({ id }: { id: string }) {
                     <br />
                     Cairo, Egypt
                     <br />
-                    {settings.storefront_whatsapp}
+                    <span dir="ltr">{settings.storefront_whatsapp}</span>
                   </div>
                 </div>
                 <div style={{ textAlign: "end" }}>
@@ -136,7 +136,7 @@ export default function InvoicePrint({ id }: { id: string }) {
                     {invoice.company_name ? <br /> : null}
                     {invoice.contact_email}
                     <br />
-                    {invoice.contact_phone}
+                    <span dir="ltr">{invoice.contact_phone}</span>
                   </div>
                 </div>
                 <div>
@@ -173,6 +173,7 @@ export default function InvoicePrint({ id }: { id: string }) {
                     <tr key={it.id}>
                       <td style={{ padding: "10px 0", borderBottom: "1px solid #ece9f2" }}>
                         {locale === "ar" && it.description_ar ? it.description_ar : it.description}
+                        {it.variant ? <span style={{ color: "#6b6480" }}> · {it.variant}</span> : null}
                       </td>
                       <td style={{ textAlign: "end", borderBottom: "1px solid #ece9f2" }}>{it.qty}</td>
                       <td style={{ textAlign: "end", borderBottom: "1px solid #ece9f2" }}>{money(it.unit_price, cur, locale)}</td>
@@ -224,7 +225,9 @@ export default function InvoicePrint({ id }: { id: string }) {
               <div style={{ textAlign: "center", paddingBottom: 8, borderBottom: "1px dashed #151220" }}>
                 <div style={{ fontSize: 13, letterSpacing: "0.2em", fontWeight: 700 }}>NEXORA</div>
                 <div style={{ fontSize: 8.5, color: "#555" }}>{settings.workspace_name}</div>
-                <div style={{ fontSize: 8.5, color: "#555" }}>Cairo, Egypt · {settings.storefront_whatsapp}</div>
+                <div style={{ fontSize: 8.5, color: "#555" }}>
+                  Cairo, Egypt · <span dir="ltr">{settings.storefront_whatsapp}</span>
+                </div>
               </div>
               <div style={{ padding: "6px 0", borderBottom: "1px dashed #151220", fontSize: 9.5, lineHeight: 1.6 }}>
                 <div style={{ display: "flex", justifyContent: "space-between" }}>
@@ -237,7 +240,10 @@ export default function InvoicePrint({ id }: { id: string }) {
               <div style={{ padding: "6px 0", borderBottom: "1px dashed #151220" }}>
                 {items.map((it: any) => (
                   <div key={it.id} style={{ marginBottom: 4 }}>
-                    <div style={{ lineHeight: 1.35 }}>{locale === "ar" && it.description_ar ? it.description_ar : it.description}</div>
+                    <div style={{ lineHeight: 1.35 }}>
+                      {locale === "ar" && it.description_ar ? it.description_ar : it.description}
+                      {it.variant ? ` · ${it.variant}` : ""}
+                    </div>
                     <div style={{ display: "flex", justifyContent: "space-between", fontSize: 9 }}>
                       <span>
                         {it.qty} × {money(it.unit_price, cur, locale)}

@@ -18,6 +18,7 @@ type Form = {
   stock: string;
   low_stock: string;
   sizes: string;
+  sizeStock: Record<string, string>;
   colours: string;
   photos: Photo[];
   active: boolean;
@@ -36,6 +37,7 @@ const blankForm = (code = ""): Form => ({
   stock: "0",
   low_stock: "3",
   sizes: "",
+  sizeStock: {},
   colours: "",
   photos: [],
   active: true,
@@ -54,6 +56,7 @@ const toForm = (p: any): Form => ({
   stock: String(p.stock ?? 0),
   low_stock: String(p.low_stock ?? 3),
   sizes: (p.sizes || []).join(", "),
+  sizeStock: Object.fromEntries(Object.entries(p.size_stock || {}).map(([size, qty]) => [size, String(qty)])),
   colours: (p.colours || []).map((c: any) => `${c.name}${c.hex ? `:${c.hex}` : ""}`).join(", "),
   photos: p.photos || [],
   active: p.active !== false,
@@ -70,6 +73,115 @@ const parseColours = (value: string) =>
     const [name, hex] = chunk.split(":").map((s) => s.trim());
     return { name, hex: hex || "#888888" };
   });
+
+// ── CSV import ───────────────────────────────────────────────────────────────
+// A shop's opening stock arrives as a spreadsheet saved as CSV. Headers are
+// matched by name in English or Arabic, and sizes/colours accept the same
+// separators people already type (commas, pipes or semicolons).
+const HEADER_ALIASES: Record<string, string[]> = {
+  name: ["name", "product", "product name", "item", "الاسم", "اسم المنتج", "اسم", "الصنف"],
+  name_ar: ["name_ar", "name ar", "arabic name", "الاسم بالعربي", "الاسم العربي", "اسم عربي"],
+  code: ["code", "sku", "item code", "الكود", "كود", "كود الصنف"],
+  category: ["category", "التصنيف", "الفئة", "القسم"],
+  price: ["price", "sale price", "السعر", "سعر البيع"],
+  cost: ["cost", "التكلفة", "سعر التكلفة"],
+  stock: ["stock", "qty", "quantity", "on hand", "الكمية", "المخزون", "العدد"],
+  low_stock: ["low_stock", "low stock", "reorder", "حد المخزون", "الحد الأدنى"],
+  sizes: ["sizes", "size", "المقاسات", "مقاسات", "المقاس"],
+  size_stock: ["size_stock", "size stock", "sizes stock", "كميات المقاسات", "الكمية لكل مقاس"],
+  colours: ["colours", "colors", "color", "colour", "الألوان", "الالوان", "اللون"],
+  description: ["description", "details", "الوصف", "التفاصيل"],
+};
+const CSV_FIELDS = ["name", "name_ar", "code", "category", "price", "cost", "stock", "low_stock", "sizes", "size_stock", "colours", "description"];
+
+const splitCell = (value: string) => value.split(/[|;,]/).map((part) => part.trim()).filter(Boolean);
+
+function parseCsvRows(text: string): string[][] {
+  const input = text.replace(/^\uFEFF/, "");
+  const firstLine = input.split(/\r?\n/)[0] || "";
+  const counts: [string, number][] = [[",", (firstLine.match(/,/g) || []).length], [";", (firstLine.match(/;/g) || []).length], ["\t", (firstLine.match(/\t/g) || []).length]];
+  counts.sort((a, b) => b[1] - a[1]);
+  const delimiter = counts[0][1] > 0 ? counts[0][0] : ",";
+  const rows: string[][] = [];
+  let row: string[] = [];
+  let cell = "";
+  let quoted = false;
+  for (let i = 0; i < input.length; i++) {
+    const ch = input[i];
+    if (quoted) {
+      if (ch === '"') {
+        if (input[i + 1] === '"') {
+          cell += '"';
+          i++;
+        } else quoted = false;
+      } else cell += ch;
+      continue;
+    }
+    if (ch === '"') {
+      quoted = true;
+      continue;
+    }
+    if (ch === delimiter) {
+      row.push(cell);
+      cell = "";
+      continue;
+    }
+    if (ch === "\n") {
+      row.push(cell);
+      rows.push(row);
+      row = [];
+      cell = "";
+      continue;
+    }
+    if (ch === "\r") continue;
+    cell += ch;
+  }
+  if (cell.length || row.length) {
+    row.push(cell);
+    rows.push(row);
+  }
+  return rows.filter((r) => r.some((c) => c.trim()));
+}
+
+function parseProductCsv(text: string): any[] {
+  const rows = parseCsvRows(text);
+  if (!rows.length) return [];
+  const header = rows[0].map((h) => h.trim().toLowerCase());
+  const index: Record<string, number> = {};
+  for (const [field, aliases] of Object.entries(HEADER_ALIASES)) {
+    const at = header.findIndex((h) => aliases.includes(h));
+    if (at >= 0) index[field] = at;
+  }
+  const hasHeader = index.name !== undefined;
+  if (!hasHeader) CSV_FIELDS.forEach((field, i) => (index[field] = i));
+  const body = hasHeader ? rows.slice(1) : rows;
+  const out: any[] = [];
+  for (const row of body) {
+    const pick = (field: string) => (index[field] !== undefined ? String(row[index[field]] ?? "").trim() : "");
+    const name = pick("name");
+    if (!name) continue;
+    const size_stock: Record<string, number> = {};
+    for (const part of splitCell(pick("size_stock"))) {
+      const [size, qty] = part.split(/[:=]/).map((piece) => piece.trim());
+      if (size) size_stock[size] = Math.max(0, Math.trunc(Number(qty) || 0));
+    }
+    out.push({
+      name,
+      name_ar: pick("name_ar"),
+      code: pick("code"),
+      category: pick("category"),
+      price: Number(pick("price").replace(/[^\d.-]/g, "")) || 0,
+      cost: Number(pick("cost").replace(/[^\d.-]/g, "")) || 0,
+      stock: Math.max(0, Math.trunc(Number(pick("stock").replace(/[^\d.-]/g, "")) || 0)),
+      low_stock: Math.max(0, Math.trunc(Number(pick("low_stock").replace(/[^\d.-]/g, "")) || 0)),
+      sizes: splitCell(pick("sizes")),
+      size_stock,
+      colours: splitCell(pick("colours")),
+      description: pick("description"),
+    });
+  }
+  return out.slice(0, 500);
+}
 
 // Phones take 12 MP photos; the catalogue only needs a card-sized image, so the
 // file is drawn onto a canvas first and stored small.
@@ -99,6 +211,13 @@ export default function Products() {
   const [labelFor, setLabelFor] = useState<any>(null);
   const [labelCopies, setLabelCopies] = useState("1");
   const [labelSize, setLabelSize] = useState(() => localStorage.getItem("nx_label_size_v2") || "80x50");
+  const [sizeFor, setSizeFor] = useState<any>(null);
+  const [sizeDraft, setSizeDraft] = useState<Record<string, string>>({});
+  const [sizeSaving, setSizeSaving] = useState(false);
+  const [importOpen, setImportOpen] = useState(false);
+  const [importRows, setImportRows] = useState<any[]>([]);
+  const [importBusy, setImportBusy] = useState(false);
+  const [importResult, setImportResult] = useState<any>(null);
   const [printing, setPrinting] = useState(false);
   const canEdit = can("manage_products");
 
@@ -162,6 +281,12 @@ export default function Products() {
     }
     setSaving(true);
     try {
+      const sizes = splitList(form.sizes);
+      const sizeStock: Record<string, number> = {};
+      for (const size of sizes) {
+        const raw = form.sizeStock[size];
+        if (raw !== undefined && String(raw).trim() !== "") sizeStock[size] = Math.max(0, Math.trunc(Number(raw) || 0));
+      }
       const body = {
         code: form.code.trim() || undefined,
         name: form.name,
@@ -171,9 +296,10 @@ export default function Products() {
         description_ar: form.description_ar,
         price: Number(form.price || 0),
         cost: Number(form.cost || 0),
-        stock: Number(form.stock || 0),
         low_stock: Number(form.low_stock || 0),
-        sizes: splitList(form.sizes),
+        sizes,
+        size_stock: sizes.length ? sizeStock : {},
+        stock: sizes.length ? undefined : Number(form.stock || 0),
         colours: parseColours(form.colours),
         photos: form.photos,
         active: form.active,
@@ -206,6 +332,75 @@ export default function Products() {
       await load();
     } catch (e: any) {
       toast.push(e.status === 403 ? t("error.forbidden") : t("error.generic"), "error");
+    }
+  };
+
+  const openSizes = (product: any) => {
+    const draft: Record<string, string> = {};
+    for (const size of product.sizes || []) draft[size] = String(product.size_stock?.[size] ?? 0);
+    setSizeDraft(draft);
+    setSizeFor(product);
+  };
+
+  const saveSizes = async () => {
+    if (!sizeFor) return;
+    setSizeSaving(true);
+    try {
+      await api.patch(`/api/products/${sizeFor.id}`, { size_stock: sizeDraft });
+      toast.push(t("products.sizeStockSaved"));
+      setSizeFor(null);
+      await load();
+    } catch (e: any) {
+      toast.push(e.status === 403 ? t("error.forbidden") : t("error.generic"), "error");
+    } finally {
+      setSizeSaving(false);
+    }
+  };
+
+  const downloadTemplate = () => {
+    const header = "name,name_ar,code,category,price,cost,stock,low_stock,sizes,size_stock,colours,description";
+    const sample = [
+      "Linen shirt,قميص كتان,,Shirts,850,400,,3,S|M|L,S:2|M:3|L:1,Black:#111111,Light summer shirt",
+      "Cotton tee,تيشيرت قطن,,Tees,450,200,12,3,S|M|L|XL,,White:#ffffff|Black:#111111,",
+    ].join("\n");
+    const blob = new Blob([`${header}\n${sample}\n`], { type: "text/csv;charset=utf-8" });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = "nexora-products-template.csv";
+    link.click();
+    URL.revokeObjectURL(url);
+  };
+
+  const readImportFile = async (file: File | undefined) => {
+    if (!file) return;
+    setImportResult(null);
+    try {
+      const rows = parseProductCsv(await file.text());
+      if (!rows.length) {
+        setImportRows([]);
+        toast.push(t("products.importEmpty"), "error");
+        return;
+      }
+      setImportRows(rows);
+    } catch {
+      setImportRows([]);
+      toast.push(t("products.importFailed"), "error");
+    }
+  };
+
+  const runImport = async () => {
+    if (!importRows.length) return;
+    setImportBusy(true);
+    try {
+      const res = await api.post<any>("/api/products/import", { rows: importRows });
+      setImportResult(res);
+      toast.push(`${res.created} ${t("products.importDone")}`);
+      await load();
+    } catch (e: any) {
+      toast.push(e.status === 403 ? t("error.forbidden") : t("error.generic"), "error");
+    } finally {
+      setImportBusy(false);
     }
   };
 
@@ -265,6 +460,11 @@ export default function Products() {
           <Button icon="store" onClick={() => window.open("/store", "_blank")}>
             {t("orders.openStorefront")}
           </Button>
+          {canEdit ? (
+            <Button icon="upload" onClick={() => { setImportRows([]); setImportResult(null); setImportOpen(true); }}>
+              {t("products.import")}
+            </Button>
+          ) : null}
           {canEdit ? (
             <Button icon="plus" variant="primary" onClick={openNew}>
               {t("products.add")}
@@ -363,19 +563,28 @@ export default function Products() {
                     </td>
                     <td style={{ textAlign: "end", fontWeight: 600 }}>{money(p.price, p.currency || currency, locale)}</td>
                     <td style={{ textAlign: "end" }}>
-                      <div className="stock-cell">
-                        {canEdit ? (
-                          <button className="icon-btn" aria-label={t("products.stockDown")} onClick={() => adjust(p, -1)} disabled={out}>
-                            −
+                      {Object.keys(p.size_stock || {}).length ? (
+                        <div className="stock-cell">
+                          <Pill tone={out ? "danger" : low ? "warn" : "ok"}>{num(p.stock, locale)}</Pill>
+                          <button className="icon-btn" aria-label={t("products.sizesStockTitle")} onClick={() => openSizes(p)}>
+                            <Icon name="dots" size={15} />
                           </button>
-                        ) : null}
-                        <Pill tone={out ? "danger" : low ? "warn" : "ok"}>{num(p.stock, locale)}</Pill>
-                        {canEdit ? (
-                          <button className="icon-btn" aria-label={t("products.stockUp")} onClick={() => adjust(p, 1)}>
-                            +
-                          </button>
-                        ) : null}
-                      </div>
+                        </div>
+                      ) : (
+                        <div className="stock-cell">
+                          {canEdit ? (
+                            <button className="icon-btn" aria-label={t("products.stockDown")} onClick={() => adjust(p, -1)} disabled={out}>
+                              −
+                            </button>
+                          ) : null}
+                          <Pill tone={out ? "danger" : low ? "warn" : "ok"}>{num(p.stock, locale)}</Pill>
+                          {canEdit ? (
+                            <button className="icon-btn" aria-label={t("products.stockUp")} onClick={() => adjust(p, 1)}>
+                              +
+                            </button>
+                          ) : null}
+                        </div>
+                      )}
                     </td>
                     <td style={{ textAlign: "end" }}>
                       <div className="row" style={{ gap: 6, justifyContent: "flex-end" }}>
@@ -441,15 +650,39 @@ export default function Products() {
             <Field label={t("products.cost")}>
               <Input type="number" value={form.cost} onChange={(e) => setForm({ ...form, cost: e.target.value })} />
             </Field>
-            <Field label={t("products.stock")}>
-              <Input type="number" value={form.stock} onChange={(e) => setForm({ ...form, stock: e.target.value })} />
-            </Field>
+            {splitList(form.sizes).length ? null : (
+              <Field label={t("products.stock")}>
+                <Input type="number" value={form.stock} onChange={(e) => setForm({ ...form, stock: e.target.value })} />
+              </Field>
+            )}
             <Field label={t("products.lowStock")}>
               <Input type="number" value={form.low_stock} onChange={(e) => setForm({ ...form, low_stock: e.target.value })} />
             </Field>
             <Field label={t("products.sizes")} hint={t("products.sizesHint")}>
               <Input value={form.sizes} onChange={(e) => setForm({ ...form, sizes: e.target.value })} placeholder="S, M, L, XL" />
             </Field>
+            {splitList(form.sizes).length ? (
+              <Field label={t("products.sizeStock")} hint={t("products.sizeStockHint")} className="span-2">
+                <div className="size-stock-grid">
+                  {splitList(form.sizes).map((size) => (
+                    <label key={size} className="size-stock-cell">
+                      <span>{size}</span>
+                      <Input
+                        type="number"
+                        min="0"
+                        value={form.sizeStock[size] ?? ""}
+                        placeholder="0"
+                        onChange={(e) => setForm({ ...form, sizeStock: { ...form.sizeStock, [size]: e.target.value } })}
+                      />
+                    </label>
+                  ))}
+                </div>
+                <div className="small muted" style={{ marginTop: 6 }}>
+                  {t("products.sizeStockTotal")}:{" "}
+                  {num(splitList(form.sizes).reduce((sum, size) => sum + (Number(form.sizeStock[size]) || 0), 0), locale)}
+                </div>
+              </Field>
+            ) : null}
             <Field label={t("products.colours")} hint={t("products.coloursHint")}>
               <Input value={form.colours} onChange={(e) => setForm({ ...form, colours: e.target.value })} placeholder="Black:#111111, White:#ffffff" />
             </Field>
@@ -535,6 +768,109 @@ export default function Products() {
             <Input type="number" min="1" max="20" value={labelCopies} onChange={(e) => setLabelCopies(e.target.value)} />
           </Field>
           <div className="span-2 small muted">{t("label.hint")}</div>
+        </div>
+      </Modal>
+
+      <Modal
+        open={!!sizeFor}
+        onClose={() => setSizeFor(null)}
+        title={t("products.sizesStockTitle")}
+        subtitle={sizeFor ? `${sizeFor.code} · ${label(sizeFor)}` : ""}
+        width={480}
+        footer={
+          <>
+            <Button onClick={() => setSizeFor(null)}>{t("common.cancel")}</Button>
+            <Button variant="primary" loading={sizeSaving} onClick={saveSizes}>
+              {t("common.save")}
+            </Button>
+          </>
+        }
+      >
+        <div className="size-stock-grid">
+          {(sizeFor?.sizes || []).map((size: string) => (
+            <label key={size} className="size-stock-cell">
+              <span>{size}</span>
+              <Input
+                type="number"
+                min="0"
+                value={sizeDraft[size] ?? ""}
+                onChange={(e) => setSizeDraft({ ...sizeDraft, [size]: e.target.value })}
+              />
+            </label>
+          ))}
+        </div>
+        <div className="small muted" style={{ marginTop: 8 }}>
+          {t("products.sizeStockTotal")}:{" "}
+          {num((sizeFor?.sizes || []).reduce((sum: number, size: string) => sum + (Number(sizeDraft[size]) || 0), 0), locale)}
+        </div>
+      </Modal>
+
+      <Modal
+        open={importOpen}
+        onClose={() => setImportOpen(false)}
+        title={t("products.importTitle")}
+        subtitle={t("products.importHint")}
+        width={640}
+        footer={
+          <>
+            <Button onClick={() => setImportOpen(false)}>{t("common.cancel")}</Button>
+            <Button icon="download" onClick={downloadTemplate}>
+              {t("products.importTemplate")}
+            </Button>
+            <Button variant="primary" icon="upload" loading={importBusy} onClick={runImport} disabled={!importRows.length}>
+              {t("products.importRun")}
+            </Button>
+          </>
+        }
+      >
+        <div className="stack">
+          <label className="stack" style={{ gap: 6 }}>
+            <span className="small muted">{t("products.importPick")}</span>
+            <input
+              className="input"
+              type="file"
+              accept=".csv,text/csv"
+              onChange={(e) => readImportFile(e.target.files?.[0])}
+            />
+          </label>
+          {importRows.length ? (
+            <div className="small">
+              <strong>{num(importRows.length, locale)}</strong> {t("products.importReady")}
+              <div className="table-card" style={{ marginTop: 10, maxHeight: 220, overflow: "auto" }}>
+                <table className="table">
+                  <thead>
+                    <tr>
+                      <th>{t("products.name")}</th>
+                      <th>{t("products.code")}</th>
+                      <th>{t("products.price")}</th>
+                      <th>{t("products.stock")}</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {importRows.slice(0, 20).map((row, index) => (
+                      <tr key={index}>
+                        <td>{row.name}</td>
+                        <td className="cell-muted">{row.code || "—"}</td>
+                        <td>{row.price || 0}</td>
+                        <td>
+                          {row.stock ||
+                            Object.values(row.size_stock || {}).reduce((sum: number, qty: any) => sum + Number(qty || 0), 0)}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          ) : null}
+          {importResult ? (
+            <div className="small">
+              {num(importResult.created, locale)} {t("products.importDone")}
+              {importResult.skipped?.length
+                ? ` · ${num(importResult.skipped.length, locale)} ${t("products.importSkipped")}`
+                : ""}
+            </div>
+          ) : null}
         </div>
       </Modal>
     </>

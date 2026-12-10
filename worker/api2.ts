@@ -14,7 +14,8 @@ const log = (env: Env, actorId: string | null, kind: string, subject: string, ty
 
 // An invoice line comes in two shapes: picked from the inventory (product_id set,
 // so the sale can move stock) or typed by hand (free text, never touches stock).
-type InvoiceLine = { description: string; description_ar: string; qty: number; unit_price: number; product_id: string | null };
+// A picked line may also name the size that left the shelf.
+type InvoiceLine = { description: string; description_ar: string; qty: number; unit_price: number; product_id: string | null; variant: string | null };
 
 async function resolveLines(env: Env, items: any[]): Promise<InvoiceLine[] | null> {
   const ids = [...new Set(items.map((it) => (it?.product_id ? String(it.product_id) : "")).filter(Boolean))];
@@ -37,18 +38,52 @@ async function resolveLines(env: Env, items: any[]): Promise<InvoiceLine[] | nul
       qty: Number.isFinite(qty) ? qty : 1,
       unit_price: Number.isFinite(unit_price) ? unit_price : 0,
       product_id: product ? String(product.id) : null,
+      variant: String(it?.variant ?? it?.size ?? "").trim().slice(0, 16) || null,
     });
   }
   return lines;
 }
 
-// Stock only ever moves for lines that point at a real product, and never below zero.
-const stockStmt = (productId: string, delta: number): Stmt => ({
-  sql: delta < 0
-    ? "UPDATE products SET stock = MAX(0, stock + ?), updated_at = ? WHERE id = ?"
-    : "UPDATE products SET stock = stock + ?, updated_at = ? WHERE id = ?",
-  params: [delta, nowIso(), productId],
-});
+// Stock only ever moves for lines that point at a real product, and never below
+// zero. When the item is counted per size, the size the line names moves with it.
+const stockMoves = async (
+  env: Env,
+  moves: { id: string; qty: number; variant?: string | null }[],
+  direction: 1 | -1
+): Promise<Stmt[]> => {
+  const ids = [...new Set(moves.map((m) => m.id))];
+  if (!ids.length) return [];
+  const rows = await all<any>(env, `SELECT id, size_stock FROM products WHERE id IN (${ids.map(() => "?").join(",")})`, ids);
+  const byId = new Map(rows.map((r) => [String(r.id), r]));
+  const out: Stmt[] = [];
+  for (const move of moves) {
+    const qty = Math.max(0, Number(move.qty) || 0);
+    if (!qty) continue;
+    let sizeStock: Record<string, number> = {};
+    try {
+      sizeStock = JSON.parse(String(byId.get(move.id)?.size_stock || "{}")) || {};
+    } catch {
+      sizeStock = {};
+    }
+    const wanted = move.variant ? String(move.variant).toLowerCase() : "";
+    const key = wanted ? Object.keys(sizeStock).find((k) => k.toLowerCase() === wanted) : undefined;
+    if (key) {
+      sizeStock[key] = Math.max(0, Number(sizeStock[key] || 0) + direction * qty);
+      out.push({
+        sql: "UPDATE products SET stock = MAX(0, stock + ?), size_stock = ?, updated_at = ? WHERE id = ?",
+        params: [direction * qty, JSON.stringify(sizeStock), nowIso(), move.id],
+      });
+    } else {
+      out.push({
+        sql: direction < 0
+          ? "UPDATE products SET stock = MAX(0, stock + ?), updated_at = ? WHERE id = ?"
+          : "UPDATE products SET stock = stock + ?, updated_at = ? WHERE id = ?",
+        params: [direction * qty, nowIso(), move.id],
+      });
+    }
+  }
+  return out;
+};
 
 const invoiceTotals = (items: any[], taxRate: number, discount: number) => {
   const subtotal = items.reduce((s, i) => s + Number(i.qty || 0) * Number(i.unit_price || 0), 0);
@@ -367,10 +402,12 @@ export const routes2: Route[] = [
           Number(body.discount ?? 0), body.notes || "", movesStock ? nowIso() : null, nowIso(), nowIso()],
       }];
       lines.forEach((it, i) => statements.push({
-        sql: "INSERT INTO invoice_items (id,invoice_id,description,description_ar,qty,unit_price,position,product_id) VALUES (?,?,?,?,?,?,?,?)",
-        params: [uid("item"), id, it.description, it.description_ar, it.qty, it.unit_price, i, it.product_id],
+        sql: "INSERT INTO invoice_items (id,invoice_id,description,description_ar,qty,unit_price,position,product_id,variant) VALUES (?,?,?,?,?,?,?,?,?)",
+        params: [uid("item"), id, it.description, it.description_ar, it.qty, it.unit_price, i, it.product_id, it.variant],
       }));
-      for (const line of movesStock ? stockLines : []) statements.push(stockStmt(line.product_id!, -line.qty));
+      if (movesStock) {
+        statements.push(...(await stockMoves(env, stockLines.map((l) => ({ id: l.product_id!, qty: l.qty, variant: l.variant })), -1)));
+      }
       await run(env, statements);
       if (movesStock) await audit(env, user.id, "invoice.stock", "invoice", id, `${number}: ${stockLines.length} stock line(s) taken`);
       await log(env, user.id, "invoice", `created invoice ${number}`, "invoice", id);
@@ -396,8 +433,8 @@ export const routes2: Route[] = [
         if (!lines) return fail("unknown_product", 422);
         const statements: Stmt[] = [{ sql: "DELETE FROM invoice_items WHERE invoice_id = ?", params: [params.id] }];
         lines.forEach((it, i) => statements.push({
-          sql: "INSERT INTO invoice_items (id,invoice_id,description,description_ar,qty,unit_price,position,product_id) VALUES (?,?,?,?,?,?,?,?)",
-          params: [uid("item"), params.id, it.description, it.description_ar, it.qty, it.unit_price, i, it.product_id],
+          sql: "INSERT INTO invoice_items (id,invoice_id,description,description_ar,qty,unit_price,position,product_id,variant) VALUES (?,?,?,?,?,?,?,?,?)",
+          params: [uid("item"), params.id, it.description, it.description_ar, it.qty, it.unit_price, i, it.product_id, it.variant],
         }));
         await run(env, statements);
       }
@@ -407,20 +444,20 @@ export const routes2: Route[] = [
       }
       const nextStatus = body?.status !== undefined ? String(body.status) : String(existing.status || "draft");
       if (!existing.stock_moved_at && (nextStatus === "sent" || nextStatus === "paid")) {
-        const rows = await all<any>(env, "SELECT product_id, qty FROM invoice_items WHERE invoice_id = ? AND product_id IS NOT NULL", [params.id]);
+        const rows = await all<any>(env, "SELECT product_id, qty, variant FROM invoice_items WHERE invoice_id = ? AND product_id IS NOT NULL", [params.id]);
         const moving = rows.filter((row) => Number(row.qty) > 0);
         if (moving.length) {
           await run(env, [
-            ...moving.map((row) => stockStmt(String(row.product_id), -Number(row.qty))),
+            ...(await stockMoves(env, moving.map((row) => ({ id: String(row.product_id), qty: Number(row.qty), variant: row.variant })), -1)),
             { sql: "UPDATE invoices SET stock_moved_at = ? WHERE id = ?", params: [nowIso(), params.id] },
           ]);
           await audit(env, user.id, "invoice.stock", "invoice", params.id, `${existing.number}: ${moving.length} stock line(s) taken`);
         }
       } else if (existing.stock_moved_at && nextStatus === "void") {
-        const rows = await all<any>(env, "SELECT product_id, qty FROM invoice_items WHERE invoice_id = ? AND product_id IS NOT NULL", [params.id]);
+        const rows = await all<any>(env, "SELECT product_id, qty, variant FROM invoice_items WHERE invoice_id = ? AND product_id IS NOT NULL", [params.id]);
         const moving = rows.filter((row) => Number(row.qty) > 0);
         await run(env, [
-          ...moving.map((row) => stockStmt(String(row.product_id), Number(row.qty))),
+          ...(await stockMoves(env, moving.map((row) => ({ id: String(row.product_id), qty: Number(row.qty), variant: row.variant })), 1)),
           { sql: "UPDATE invoices SET stock_moved_at = NULL WHERE id = ?", params: [params.id] },
         ]);
         await audit(env, user.id, "invoice.stock", "invoice", params.id, `${existing.number}: voided, ${moving.length} stock line(s) returned`);
@@ -730,7 +767,7 @@ export const routes2: Route[] = [
       // the legacy list from Settings so nothing goes blank.
       const inventory = await all<any>(
         env,
-        `SELECT id, code, name, name_ar, category, description, description_ar, price, stock, sizes, colours, photos
+        `SELECT id, code, name, name_ar, category, description, description_ar, price, stock, sizes, size_stock, colours, photos
            FROM products WHERE deleted_at IS NULL AND active = 1 AND stock > 0
           ORDER BY created_at DESC LIMIT 200`
       );
@@ -746,6 +783,7 @@ export const routes2: Route[] = [
             category: p.category || "",
             stock: Number(p.stock || 0),
             sizes: JSON.parse(p.sizes || "[]"),
+            size_stock: JSON.parse(p.size_stock || "{}"),
             colours: JSON.parse(p.colours || "[]"),
             photos: JSON.parse(p.photos || "[]"),
           }))
@@ -792,15 +830,24 @@ export const routes2: Route[] = [
       // Every line that names a product moves stock. A line asking for more than
       // is on hand is refused before anything is written, so a storefront never
       // sells an item twice.
-      const stockMoves: { id: string; qty: number; code: string }[] = [];
+      const storefrontMoves: { id: string; qty: number; code: string; sizeStock: Record<string, number>; key?: string }[] = [];
       for (const item of items) {
         const productId = String(item?.product_id || "");
         if (!productId) continue;
-        const product = await one<any>(env, "SELECT id, code, name, stock FROM products WHERE id = ? AND deleted_at IS NULL", [productId]);
+        const product = await one<any>(env, "SELECT id, code, name, stock, size_stock FROM products WHERE id = ? AND deleted_at IS NULL", [productId]);
         if (!product) return fail("product_not_found", 409);
         const qty = Math.max(1, Math.trunc(Number(item?.qty || 1)));
-        if (Number(product.stock || 0) < qty) return json({ error: "out_of_stock", product: product.code, available: Number(product.stock || 0) }, 409);
-        stockMoves.push({ id: productId, qty, code: product.code });
+        let sizeStock: Record<string, number> = {};
+        try {
+          sizeStock = JSON.parse(String(product.size_stock || "{}")) || {};
+        } catch {
+          sizeStock = {};
+        }
+        const wanted = String(item?.size || "").trim().toLowerCase();
+        const key = wanted ? Object.keys(sizeStock).find((k) => k.toLowerCase() === wanted) : undefined;
+        const available = key ? Number(sizeStock[key] || 0) : Number(product.stock || 0);
+        if (available < qty) return json({ error: "out_of_stock", product: product.code, size: key || null, available }, 409);
+        storefrontMoves.push({ id: productId, qty, code: product.code, sizeStock, key });
       }
       const total = items.reduce((s, i) => s + Number(i.qty || 1) * Number(i.price || 0), 0);
       const orderId = uid("ord");
@@ -820,11 +867,19 @@ export const routes2: Route[] = [
             Number(item?.price || 0), index, item?.product_id ? String(item.product_id) : null, variant || null],
         });
       });
-      for (const move of stockMoves) {
-        statements.push({
-          sql: "UPDATE products SET stock = stock - ?, updated_at = ? WHERE id = ? AND stock >= ?",
-          params: [move.qty, nowIso(), move.id, move.qty],
-        });
+      for (const move of storefrontMoves) {
+        if (move.key) {
+          move.sizeStock[move.key] = Math.max(0, Number(move.sizeStock[move.key] || 0) - move.qty);
+          statements.push({
+            sql: "UPDATE products SET stock = stock - ?, size_stock = ?, updated_at = ? WHERE id = ? AND stock >= ?",
+            params: [move.qty, JSON.stringify(move.sizeStock), nowIso(), move.id, move.qty],
+          });
+        } else {
+          statements.push({
+            sql: "UPDATE products SET stock = stock - ?, updated_at = ? WHERE id = ? AND stock >= ?",
+            params: [move.qty, nowIso(), move.id, move.qty],
+          });
+        }
       }
       statements.push({
         sql: "INSERT INTO activity (id,actor_id,kind,subject,entity_type,entity_id,created_at) VALUES (?,?,?,?,?,?,?)",
