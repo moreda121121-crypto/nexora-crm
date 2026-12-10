@@ -515,6 +515,12 @@ export default function InvoicePrint({ id }: { id: string }) {
                     <strong>{money(storedTax, cur, locale)}</strong>
                   </div>
                 ) : null}
+                {storedDiscount > 0 ? (
+                  <div className="r-tline">
+                    <span>{t("receipt.discount")}</span>
+                    <strong>-{money(storedDiscount, cur, locale)}</strong>
+                  </div>
+                ) : null}
                 {!isPaid ? (
                   <div className="r-tline">
                     <span>{t("invoices.status")}</span>
@@ -529,10 +535,6 @@ export default function InvoicePrint({ id }: { id: string }) {
                   <div className="r-tline">
                     <span>{t("receipt.due")}</span>
                     <strong>{money(receiptDue, cur, locale)}</strong>
-                  </div>
-                  <div className="r-tline">
-                    <span>{t("receipt.discount")}</span>
-                    <strong>{money(storedDiscount, cur, locale)}</strong>
                   </div>
                 </div>
               </div>
