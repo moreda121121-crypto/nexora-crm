@@ -12,6 +12,7 @@ type Photo = string;
 type Form = {
   id: string;
   code: string;
+  barcode: string;
   name: string;
   name_ar: string;
   category: string;
@@ -31,6 +32,7 @@ type Form = {
 const blankForm = (code = ""): Form => ({
   id: "",
   code,
+  barcode: "",
   name: "",
   name_ar: "",
   category: "",
@@ -50,6 +52,7 @@ const blankForm = (code = ""): Form => ({
 const toForm = (p: any): Form => ({
   id: p.id,
   code: p.code || "",
+  barcode: p.barcode || "",
   name: p.name || "",
   name_ar: p.name_ar || "",
   category: p.category || "",
@@ -208,6 +211,7 @@ export default function Products() {
   const [data, setData] = useState<any>(null);
   const [loading, setLoading] = useState(true);
   const [q, setQ] = useState("");
+  const [scanCode, setScanCode] = useState("");
   const [filter, setFilter] = useState<"" | "low" | "active">("");
   const [form, setForm] = useState<Form | null>(null);
   const [saving, setSaving] = useState(false);
@@ -294,6 +298,7 @@ export default function Products() {
       }
       const body = {
         code: form.code.trim() || undefined,
+        barcode: form.barcode.trim(),
         name: form.name,
         name_ar: form.name_ar,
         category: form.category,
@@ -318,6 +323,34 @@ export default function Products() {
       toast.push(e.status === 403 ? t("error.forbidden") : e.code === "code_taken" ? t("products.codeTaken") : t("error.generic"), "error");
     } finally {
       setSaving(false);
+    }
+  };
+
+  // A scanner types a code here and presses Enter: the item that carries it
+  // opens for editing. An unknown code opens a new item with the code filled in,
+  // so a shelf item can be added the moment it is first scanned.
+  const scanLookup = async (raw: string) => {
+    const code = raw.trim();
+    setScanCode("");
+    if (!code) return;
+    try {
+      const res = await api.get<any>(`/api/products/lookup?code=${encodeURIComponent(code)}`);
+      setForm(toForm(res.product));
+    } catch (e: any) {
+      if (e.status !== 404) {
+        toast.push(e.status === 403 ? t("error.forbidden") : t("error.generic"), "error");
+        return;
+      }
+      const fresh = blankForm();
+      fresh.barcode = code;
+      try {
+        const next = await api.get<{ code: string }>("/api/products/next-code");
+        fresh.code = next.code;
+      } catch {
+        /* the server assigns the code on save anyway */
+      }
+      setForm(fresh);
+      toast.push(t("products.scanNew"), "error");
     }
   };
 
@@ -512,6 +545,20 @@ export default function Products() {
           />
         </div>
         <Button onClick={() => load(q)}>{t("common.search")}</Button>
+        <div className="search-field" title={t("products.scanHint")}>
+          <Icon name="store" size={15} />
+          <input
+            className="input"
+            placeholder={t("products.scan")}
+            value={scanCode}
+            onChange={(e) => setScanCode(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key !== "Enter") return;
+              e.preventDefault();
+              scanLookup(scanCode);
+            }}
+          />
+        </div>
       </div>
 
       <div className="table-card">
@@ -650,6 +697,15 @@ export default function Products() {
               <Input
                 value={form.code}
                 onChange={(e) => setForm({ ...form, code: e.target.value })}
+                style={{ fontFamily: "ui-monospace, monospace" }}
+              />
+            </Field>
+            <Field label={t("products.barcode")} hint={t("products.barcodeHint")}>
+              <Input
+                value={form.barcode}
+                onChange={(e) => setForm({ ...form, barcode: e.target.value })}
+                placeholder="6221031001234"
+                dir="ltr"
                 style={{ fontFamily: "ui-monospace, monospace" }}
               />
             </Field>

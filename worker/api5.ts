@@ -35,6 +35,7 @@ const shape = (row: any) => {
     active: Number(row.active) === 1,
     sizes: safeJson<string[]>(row.sizes, []),
     size_stock: safeJson<Record<string, number>>(row.size_stock, {}),
+    barcode: row.barcode || "",
     colours: safeJson<any[]>(row.colours, []),
     photos: safeJson<string[]>(row.photos, []),
   };
@@ -150,6 +151,26 @@ export const routes5: Route[] = [
     },
   },
   {
+    // A wedge scanner types whatever the label carries. Look that value up as a
+    // barcode first, then as the item code, so a supplier barcode and our own
+    // printed code both land on the right item.
+    method: "GET",
+    path: "/api/products/lookup",
+    handler: async ({ env, user, query }) => {
+      requireUser({ env, user } as Ctx);
+      const code = String(query.get("code") || "").trim();
+      if (!code) return fail("code_required");
+      const row = await one<any>(
+        env,
+        `SELECT * FROM products WHERE deleted_at IS NULL AND (upper(barcode) = upper(?) OR upper(code) = upper(?))
+         ORDER BY CASE WHEN upper(barcode) = upper(?) THEN 0 ELSE 1 END LIMIT 1`,
+        [code, code, code]
+      );
+      if (!row) return json({ found: false }, 404);
+      return json({ found: true, product: shape(row) });
+    },
+  },
+  {
     method: "GET",
     path: "/api/products/next-code",
     handler: async ({ env, user }) => {
@@ -168,16 +189,21 @@ export const routes5: Route[] = [
       const code = text(body?.code, 32).toUpperCase() || (await nextCode(env));
       const clash = await one<{ id: string }>(env, "SELECT id FROM products WHERE upper(code) = ?", [code]);
       if (clash) return fail("code_taken", 409);
+      const barcode = text(body?.barcode, 64);
+      if (barcode) {
+        const barcodeClash = await one<{ id: string }>(env, "SELECT id FROM products WHERE deleted_at IS NULL AND upper(barcode) = upper(?)", [barcode]);
+        if (barcodeClash) return fail("barcode_taken", 409);
+      }
       const id = uid("prd");
       const sizes = cleanSizes(body?.sizes);
       const sizeStock = cleanSizeStock(body?.size_stock, sizes);
       const stock = Object.keys(sizeStock).length ? sizeStockTotal(sizeStock) : whole(body?.stock);
       await exec(
         env,
-        `INSERT INTO products (id,code,name,name_ar,category,description,description_ar,price,cost,currency,stock,low_stock,sizes,size_stock,colours,photos,active,notes,created_at,updated_at,is_demo)
-         VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,0)`,
+        `INSERT INTO products (id,code,barcode,name,name_ar,category,description,description_ar,price,cost,currency,stock,low_stock,sizes,size_stock,colours,photos,active,notes,created_at,updated_at,is_demo)
+         VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,0)`,
         [
-          id, code, name, text(body?.name_ar, 160), text(body?.category, 80),
+          id, code, barcode || null, name, text(body?.name_ar, 160), text(body?.category, 80),
           text(body?.description, 600), text(body?.description_ar, 600),
           Math.max(0, num(body?.price)), Math.max(0, num(body?.cost)), text(body?.currency, 8) || "EGP",
           stock, whole(body?.low_stock) || 3,
@@ -221,6 +247,14 @@ export const routes5: Route[] = [
         set("name", name);
       }
       if (body?.name_ar !== undefined) set("name_ar", text(body.name_ar, 160));
+      if (body?.barcode !== undefined) {
+        const barcode = text(body.barcode, 64);
+        if (barcode) {
+          const clash = await one<{ id: string }>(env, "SELECT id FROM products WHERE deleted_at IS NULL AND id <> ? AND upper(barcode) = upper(?)", [params.id, barcode]);
+          if (clash) return fail("barcode_taken", 409);
+        }
+        set("barcode", barcode || null);
+      }
       if (body?.category !== undefined) set("category", text(body.category, 80));
       if (body?.description !== undefined) set("description", text(body.description, 600));
       if (body?.description_ar !== undefined) set("description_ar", text(body.description_ar, 600));

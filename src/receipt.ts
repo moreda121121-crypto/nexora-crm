@@ -7,17 +7,20 @@ import { buildDrawerKick, printViaSerial, printViaUsb, serialPrintSupported, usb
 const DOTS = 576; // 72 mm printable on an 80 mm head at 203 DPI
 
 export type ReceiptLine = {
-  text: string;
+  text?: string;
   size?: number;
   bold?: boolean;
   align?: "left" | "center" | "right";
   gap?: number;
+  // A hairline drawn as one solid row of dots. A dashed text rule reads as an
+  // old receipt; a single-dot rule reads as a modern one.
+  rule?: boolean;
 };
 
 export function buildReceiptEscPos(lines: ReceiptLine[]): Uint8Array {
   const measured = lines.map((line) => ({
     line,
-    height: Math.round((line.size || 22) * 1.5) + (line.gap || 0),
+    height: line.rule ? 14 : Math.round((line.size || 22) * 1.5) + (line.gap || 0),
   }));
   const height = measured.reduce((sum, row) => sum + row.height, 12) + 8;
 
@@ -32,11 +35,16 @@ export function buildReceiptEscPos(lines: ReceiptLine[]): Uint8Array {
   ctx.textBaseline = "top";
   let y = 6;
   for (const row of measured) {
+    if (row.line.rule) {
+      ctx.fillRect(24, y + 5, DOTS - 48, 2);
+      y += row.height;
+      continue;
+    }
     const size = row.line.size || 22;
     ctx.font = `${row.line.bold ? "bold " : ""}${size}px "Noto Naskh Arabic", "Segoe UI", Arial, sans-serif`;
     ctx.textAlign = row.line.align || "left";
-    const x = row.line.align === "center" ? DOTS / 2 : row.line.align === "right" ? DOTS - 8 : 8;
-    ctx.fillText(row.line.text, x, y);
+    const x = row.line.align === "center" ? DOTS / 2 : row.line.align === "right" ? DOTS - 24 : 24;
+    ctx.fillText(row.line.text || "", x, y);
     y += row.height;
   }
 

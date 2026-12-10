@@ -481,6 +481,27 @@ export const MIGRATIONS: Migration[] = [
   {
     // Clothing shops count stock per size, not per item, and a sale line has to
     // say which size left the shelf.
+    version: 10,
+    name: "barcode_and_stock_movements",
+    statements: [
+      "ALTER TABLE products ADD COLUMN barcode TEXT",
+      `CREATE TABLE IF NOT EXISTS stock_movements (
+        id TEXT PRIMARY KEY,
+        product_id TEXT NOT NULL,
+        variant TEXT,
+        qty REAL NOT NULL,
+        direction INTEGER NOT NULL,
+        reference_type TEXT,
+        reference_id TEXT,
+        note TEXT,
+        created_by TEXT,
+        created_at TEXT NOT NULL
+      )`,
+      "CREATE INDEX IF NOT EXISTS idx_stock_movements_product ON stock_movements(product_id)",
+      "CREATE INDEX IF NOT EXISTS idx_stock_movements_reference ON stock_movements(reference_id)",
+    ],
+  },
+  {
     version: 9,
     name: "order_stock_returned",
     statements: [

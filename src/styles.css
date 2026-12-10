@@ -844,3 +844,22 @@ html[dir="rtl"] @keyframes slideIn { from { transform: translateX(-24px); opacit
 .size-stock-cell .input { width: 68px; height: 30px; padding: 2px 6px; text-align: center; }
 .inv-product { display: flex; flex-direction: column; gap: 6px; }
 .inv-product .select { width: 100%; }
+
+/* Cashier screen: the scan box owns the keyboard, the numbers stay readable
+   from a step back, and a short line says so in red without a popup. */
+.pos-scan { margin-bottom: 14px; }
+.pos-quick { margin-bottom: 14px; }
+.pos-qty { width: 64px; text-align: center; }
+.pos-short { color: #b42318; font-size: 12px; margin-top: 4px; }
+.pos-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding: 14px 16px;
+  border-top: 1px solid var(--line);
+}
+.pos-total { display: flex; align-items: baseline; gap: 10px; font-size: 13px; color: #6b6480; }
+.pos-total strong { font-size: 22px; color: #151220; }
+.pos-scanning { position: fixed; inset-block-end: 16px; inset-inline-end: 16px; }

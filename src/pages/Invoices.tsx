@@ -25,7 +25,7 @@ export default function Invoices({ id }: { id?: string }) {
   const [products, setProducts] = useState<any[]>([]);
   const [form, setForm] = useState<any>({
     currency: currency,
-    tax_rate: 14,
+    tax_rate: Number(boot.settings.invoice_tax_rate ?? 0),
     discount: 0,
     issue_date: isoDay(new Date()),
     due_date: isoDay(new Date(Date.now() + 14 * 864e5)),
@@ -145,7 +145,8 @@ export default function Invoices({ id }: { id?: string }) {
     const { invoice, items, totals, settings } = data;
     const cur = invoice.currency;
     const lines: any[] = [];
-    lines.push({ text: settings.workspace_name || "NEXORA", size: 30, bold: true, align: "center" });
+    lines.push({ text: settings.receipt_title_ar || settings.workspace_name || "NEXORA", size: 34, bold: true, align: "center" });
+    lines.push({ rule: true });
     if (settings.storefront_whatsapp) lines.push({ text: String(settings.storefront_whatsapp), size: 20, align: "center" });
     lines.push({ text: invoice.number, size: 26, bold: true, align: "center", gap: 6 });
     lines.push({ text: fmtDate(invoice.issue_date), size: 20, align: "center", gap: 10 });
@@ -154,9 +155,14 @@ export default function Invoices({ id }: { id?: string }) {
       lines.push({ text: `${it.qty} x ${it.description}${variant}`, size: 21 });
       lines.push({ text: money(Number(it.qty) * Number(it.unit_price), cur, locale), size: 19, align: "right" });
     }
-    lines.push({ text: `${t("common.subtotal")}: ${money(totals.subtotal, cur, locale)}`, size: 20, align: "right", gap: 8 });
-    lines.push({ text: `${t("common.tax")} ${invoice.tax_rate}%: ${money(totals.tax, cur, locale)}`, size: 20, align: "right" });
-    lines.push({ text: `${t("common.total")}: ${money(totals.total, cur, locale)}`, size: 26, bold: true, align: "right", gap: 8 });
+    lines.push({ text: `${t("receipt.gross")}: ${money(totals.subtotal, cur, locale)}`, size: 20, align: "right", gap: 8 });
+    if (Number(invoice.discount) > 0) {
+      lines.push({ text: `${t("receipt.discount")}: ${money(Number(invoice.discount), cur, locale)}`, size: 20, align: "right" });
+    }
+    if (Number(totals.tax) > 0) {
+      lines.push({ text: `${t("common.tax")} ${invoice.tax_rate}%: ${money(totals.tax, cur, locale)}`, size: 20, align: "right" });
+    }
+    lines.push({ text: `${t("receipt.net")}: ${money(totals.total, cur, locale)}`, size: 26, bold: true, align: "right", gap: 8 });
     return lines;
   };
 

@@ -39,6 +39,9 @@ export default function Settings() {
   if (loading || !settings) return <Spinner label={t("common.loading")} />;
 
   const editable = can("manage_settings");
+  // The app ships with the shop's printed logo, so the card shows what will
+  // print even before anything is uploaded. "none" means no logo at all.
+  const logoPreview = settings.receipt_logo === "none" ? "" : settings.receipt_logo || "/receipt-logo.png";
   const channelRows = [
     { key: "whatsapp", label: "WhatsApp Business", connected: !!integrations?.meta?.whatsapp?.has_token },
     { key: "instagram", label: "Instagram DMs", connected: !!integrations?.meta?.instagram?.has_token },
@@ -349,8 +352,8 @@ export default function Settings() {
           <div className="form-grid">
             <Field label={t("settings.receiptLogo")} hint={t("settings.receiptLogoHint")} className="span-2">
               <div className="row" style={{ gap: 8, alignItems: "center" }}>
-                {settings.receipt_logo ? (
-                  <img src={settings.receipt_logo} alt="" style={{ height: 40, maxWidth: 120, objectFit: "contain", border: "1px solid var(--line)", borderRadius: 8, background: "#fff" }} />
+                {logoPreview ? (
+                  <img src={logoPreview} alt="" style={{ height: 56, maxWidth: 140, objectFit: "contain", border: "1px solid var(--line)", borderRadius: 8, background: "#fff" }} />
                 ) : null}
                 <input
                   type="file"
@@ -368,9 +371,14 @@ export default function Settings() {
                     reader.readAsDataURL(file);
                   }}
                 />
-                {settings.receipt_logo ? (
-                  <Button size="sm" variant="ghost" icon="trash" onClick={() => setSettings({ ...settings, receipt_logo: "" })}>
+                {logoPreview ? (
+                  <Button size="sm" variant="ghost" icon="trash" onClick={() => setSettings({ ...settings, receipt_logo: "none" })}>
                     {t("settings.receiptLogoClear")}
+                  </Button>
+                ) : null}
+                {settings.receipt_logo ? (
+                  <Button size="sm" variant="ghost" onClick={() => setSettings({ ...settings, receipt_logo: "" })}>
+                    {t("settings.receiptLogoDefault")}
                   </Button>
                 ) : null}
               </div>
@@ -392,6 +400,15 @@ export default function Settings() {
             </Field>
             <Field label={t("settings.receiptPhone")}>
               <Input value={settings.receipt_phone || ""} disabled={!editable} dir="ltr" onChange={(e) => setSettings({ ...settings, receipt_phone: e.target.value })} />
+            </Field>
+            <Field label={t("settings.taxRate")} hint={t("settings.taxRateHint")}>
+              <Input
+                type="number"
+                min="0"
+                value={settings.invoice_tax_rate ?? "0"}
+                disabled={!editable}
+                onChange={(e) => setSettings({ ...settings, invoice_tax_rate: e.target.value })}
+              />
             </Field>
             <Field label={t("settings.receiptFooter")} className="span-2">
               <Textarea

@@ -44,6 +44,22 @@ async function resolveLines(env: Env, items: any[]): Promise<InvoiceLine[] | nul
   return lines;
 }
 
+// Every stock move is written down with the document that caused it, so a
+// voided invoice can return exactly what it took.
+const movementStmts = (
+  moves: { id: string; qty: number; variant?: string | null }[],
+  direction: 1 | -1,
+  referenceType: string,
+  referenceId: string,
+  userId: string
+): Stmt[] =>
+  moves
+    .filter((move) => Number(move.qty) > 0)
+    .map((move) => ({
+      sql: "INSERT INTO stock_movements (id,product_id,variant,qty,direction,reference_type,reference_id,created_by,created_at) VALUES (?,?,?,?,?,?,?,?,?)",
+      params: [uid("mov"), move.id, move.variant || null, Math.abs(Number(move.qty)), direction, referenceType, referenceId, userId, nowIso()],
+    }));
+
 // Stock only ever moves for lines that point at a real product, and never below
 // zero. When the item is counted per size, the size the line names moves with it.
 const stockMoves = async (
@@ -398,7 +414,7 @@ export const routes2: Route[] = [
         sql: `INSERT INTO invoices (id,number,contact_id,deal_id,issue_date,due_date,currency,status,tax_rate,discount,notes,stock_moved_at,created_at,updated_at,is_demo)
               VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,0)`,
         params: [id, number, body.contact_id || null, body.deal_id || null, body.issue_date || nowIso().slice(0, 10),
-          body.due_date || null, body.currency || "EGP", status, Number(body.tax_rate ?? 14),
+          body.due_date || null, body.currency || "EGP", status, Number(body.tax_rate ?? 0),
           Number(body.discount ?? 0), body.notes || "", movesStock ? nowIso() : null, nowIso(), nowIso()],
       }];
       lines.forEach((it, i) => statements.push({
@@ -406,7 +422,9 @@ export const routes2: Route[] = [
         params: [uid("item"), id, it.description, it.description_ar, it.qty, it.unit_price, i, it.product_id, it.variant],
       }));
       if (movesStock) {
-        statements.push(...(await stockMoves(env, stockLines.map((l) => ({ id: l.product_id!, qty: l.qty, variant: l.variant })), -1)));
+        const taken = stockLines.map((l) => ({ id: l.product_id!, qty: l.qty, variant: l.variant }));
+        statements.push(...(await stockMoves(env, taken, -1)));
+        statements.push(...movementStmts(taken, -1, "invoice", id, user.id));
       }
       await run(env, statements);
       if (movesStock) await audit(env, user.id, "invoice.stock", "invoice", id, `${number}: ${stockLines.length} stock line(s) taken`);
@@ -449,6 +467,7 @@ export const routes2: Route[] = [
         if (moving.length) {
           await run(env, [
             ...(await stockMoves(env, moving.map((row) => ({ id: String(row.product_id), qty: Number(row.qty), variant: row.variant })), -1)),
+            ...movementStmts(moving.map((row) => ({ id: String(row.product_id), qty: Number(row.qty), variant: row.variant })), -1, "invoice", params.id, user.id),
             { sql: "UPDATE invoices SET stock_moved_at = ? WHERE id = ?", params: [nowIso(), params.id] },
           ]);
           await audit(env, user.id, "invoice.stock", "invoice", params.id, `${existing.number}: ${moving.length} stock line(s) taken`);
@@ -458,6 +477,7 @@ export const routes2: Route[] = [
         const moving = rows.filter((row) => Number(row.qty) > 0);
         await run(env, [
           ...(await stockMoves(env, moving.map((row) => ({ id: String(row.product_id), qty: Number(row.qty), variant: row.variant })), 1)),
+          ...movementStmts(moving.map((row) => ({ id: String(row.product_id), qty: Number(row.qty), variant: row.variant })), 1, "invoice", params.id, user.id),
           { sql: "UPDATE invoices SET stock_moved_at = NULL WHERE id = ?", params: [params.id] },
         ]);
         await audit(env, user.id, "invoice.stock", "invoice", params.id, `${existing.number}: voided, ${moving.length} stock line(s) returned`);
@@ -684,6 +704,7 @@ export const routes2: Route[] = [
         "storefront_name", "storefront_tagline", "storefront_accent", "storefront_whatsapp",
         "storefront_currency", "storefront_products", "virustotal_key", "audit_retention_days",
         "receipt_logo", "receipt_cashier", "receipt_shift", "receipt_footer", "receipt_shop", "receipt_phone",
+        "receipt_title_ar", "receipt_title_en", "invoice_tax_rate",
       ];
       const statements: Stmt[] = [];
       for (const key of allowed) {
