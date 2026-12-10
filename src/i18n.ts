@@ -741,6 +741,11 @@ const en = {
     importFailed: "That file could not be read.",
     importRun: "Import",
   },
+  print: {
+    busy: "Windows is holding the printer, so the browser could not take it. Close any other program using it and try again, or use the normal print button.",
+    unsupported: "This browser cannot print directly. Use the normal print button.",
+    maybe: "The job stopped part way. Check the printer before you print again.",
+  },
   label: {
     title: "Print label",
     print: "Print",
@@ -1545,6 +1550,11 @@ const ar: Dict = {
     importEmpty: "مفيش أي سطر فيه اسم منتج في الملف ده.",
     importFailed: "الملف ده مقروءش.",
     importRun: "استيراد",
+  },
+  print: {
+    busy: "الويندوز ماسك الطابعة، فالمتصفح ماقدرش ياخدها. اقفل أي برنامج تاني شغال عليها وجرب تاني، أو استخدم زر الطباعة العادي.",
+    unsupported: "المتصفح ده مابيدعمش الطباعة المباشرة. استخدم زر الطباعة العادي.",
+    maybe: "الطلب وقف في النص. بص على الطابعة قبل ما تطبع تاني.",
   },
   label: {
     title: "طباعة باركود",

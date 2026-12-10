@@ -2,7 +2,8 @@ import React, { useEffect, useMemo, useState } from "react";
 import { api, money, num } from "../api";
 import { useApp } from "../App";
 import { Button, EmptyState, Field, Icon, Input, Modal, Pill, Select, Spinner, Textarea, useToast } from "../ui";
-import { buildLabelEscPos, printViaSerial, printViaUsb, serialPrintSupported, usbPrintSupported } from "../escpos";
+import { describePrintFailure, sendBytes, serialPrintSupported, usbPrintSupported } from "../escpos";
+import { buildLabelRaster } from "../labelRaster";
 import { labelPrinters, printerById } from "../printers";
 
 const PRESETS = ["50x30", "60x40", "70x40", "80x50", "40x30"];
@@ -434,23 +435,22 @@ export default function Products() {
     if (!labelFor) return;
     setPrinting(true);
     try {
-      const bytes = buildLabelEscPos({
+      const bytes = await buildLabelRaster({
         code: labelFor.code,
         name: label(labelFor),
+        secondName: locale === "ar" ? labelFor.name : labelFor.name_ar,
         price: String(Math.round(Number(labelFor.price) || 0)),
-        currency: labelFor.currency || currency,
         sizes: (labelFor.sizes || []).join(" "),
         copies: Math.max(1, Math.min(20, Number(labelCopies) || 1)),
         widthMm: labelW,
+        heightMm: labelH,
       });
-      if (usbPrintSupported()) await printViaUsb(bytes);
-      else if (serialPrintSupported()) await printViaSerial(bytes);
-      else throw new Error("no_transport");
+      await sendBytes(bytes);
       toast.push(t("label.sent"));
       setLabelFor(null);
     } catch (e: any) {
-      const message = String(e?.message || "");
-      toast.push(message === "no_transport" ? t("label.noTransport") : message === "no_printer_interface" ? t("label.noPrinter") : t("label.usbFailed"), "error");
+      const failure = describePrintFailure(e);
+      toast.push(failure === "unsupported" ? t("print.unsupported") : failure === "busy" ? t("print.busy") : t("print.maybe"), "error");
     } finally {
       setPrinting(false);
     }

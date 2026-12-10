@@ -4,7 +4,7 @@ import { useApp } from "../App";
 import { Button, ConfirmButton, EmptyState, Field, Icon, Input, Logo, Modal, Pill, Select, Spinner, Textarea, useToast } from "../ui";
 import Attachments from "../Attachments";
 import { downloadInvoicePdf } from "../pdf";
-import { openDrawer } from "../escpos";
+import { describePrintFailure, openDrawer } from "../escpos";
 import { directPrintSupported, printReceipt } from "../receipt";
 
 const STATUS_TONE: Record<string, string> = { draft: "soft", sent: "warn", paid: "ok", void: "danger" };
@@ -167,7 +167,8 @@ export default function Invoices({ id }: { id?: string }) {
       await printReceipt(receiptLines(data));
       toast.push(t("invoices.receiptSent"));
     } catch (e: any) {
-      toast.push(e?.message === "no_transport" ? t("invoices.directUnsupported") : t("invoices.directFailed"), "error");
+      const failure = describePrintFailure(e);
+      toast.push(failure === "unsupported" ? t("print.unsupported") : failure === "busy" ? t("print.busy") : t("print.maybe"), "error");
     } finally {
       setDirectBusy(false);
     }
@@ -178,8 +179,9 @@ export default function Invoices({ id }: { id?: string }) {
     try {
       await openDrawer();
       toast.push(t("invoices.drawerSent"));
-    } catch {
-      toast.push(t("invoices.directFailed"), "error");
+    } catch (e: any) {
+      const failure = describePrintFailure(e);
+      toast.push(failure === "unsupported" ? t("print.unsupported") : failure === "busy" ? t("print.busy") : t("print.maybe"), "error");
     } finally {
       setDrawerBusy(false);
     }

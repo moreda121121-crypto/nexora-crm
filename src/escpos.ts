@@ -58,10 +58,59 @@ export function buildLabelEscPos(label: LabelData): Uint8Array {
   return new Uint8Array(chunks.flat());
 }
 
-// ESC p m t1 t2: pin 2 fires for 50 ms, then waits 500 ms. That is the pulse a
-// 24V/1A drawer port on the XP-S200M expects.
+// ESC p m t1 t2 fires the drawer pin. Two pulse timings go out in the same job
+// because the second one is the common alternative on 24V drawer ports: the
+// first that suits the hardware opens it, the other is a no-op on an open drawer.
 export function buildDrawerKick(): Uint8Array {
-  return new Uint8Array([0x1b, 0x40, 0x1b, 0x70, 0x00, 0x19, 0xfa]);
+  return new Uint8Array([
+    0x1b, 0x40,
+    0x1b, 0x70, 0x00, 0x19, 0xfa, // 25 x 2 ms on, 250 x 2 ms off
+    0x1b, 0x70, 0x00, 0x00, 0x19, // the short pulse some drawers expect
+  ]);
+}
+
+// Why a direct print failed, in words someone can act on. Windows binds USB
+// printers to its own driver, and Chrome then cannot claim the interface.
+export type PrintFailure = "busy" | "unsupported" | "maybe";
+
+export function describePrintFailure(error: unknown): PrintFailure {
+  const message = String((error as any)?.message || (error as any)?.name || error || "");
+  if (/no_transport|usb_unavailable|serial_unavailable/i.test(message)) return "unsupported";
+  if (/claim|NetworkError|SecurityError|NotFoundError|no device|device/i.test(message)) return "busy";
+  return "maybe";
+}
+
+// One pixel-per-dot raster block: GS v 0 m xL xH yL yH then 1-bit rows.
+export function rasterizeCanvas(canvas: HTMLCanvasElement): number[] {
+  const width = canvas.width;
+  const height = canvas.height;
+  const ctx = canvas.getContext("2d");
+  if (!ctx) throw new Error("no_canvas");
+  const pixels = ctx.getImageData(0, 0, width, height).data;
+  const widthBytes = Math.ceil(width / 8);
+  const body: number[] = [];
+  for (let band = 0; band < height; band += 8) {
+    body.push(0x1d, 0x76, 0x30, 0x00, widthBytes & 0xff, (widthBytes >> 8) & 0xff, 8, 0);
+    for (let column = 0; column < widthBytes; column++) {
+      for (let bit = 0; bit < 8; bit++) {
+        const py = band + bit;
+        let byte = 0;
+        for (let k = 0; k < 8; k++) {
+          const px = column * 8 + k;
+          const dark = py < height && px < width && pixels[(py * width + px) * 4] < 128;
+          if (dark) byte |= 0x80 >> k;
+        }
+        body.push(byte);
+      }
+    }
+  }
+  return body;
+}
+
+export async function sendBytes(bytes: Uint8Array): Promise<void> {
+  if (usbPrintSupported()) return printViaUsb(bytes);
+  if (serialPrintSupported()) return printViaSerial(bytes);
+  throw new Error("no_transport");
 }
 
 export async function openDrawer(): Promise<void> {
