@@ -1004,7 +1004,12 @@ export const routes3: Route[] = [
       const table = RECORD_TABLES[params.entity];
       if (!table) return fail("unknown_entity", 404);
       const statements: Stmt[] = [];
-      if (params.entity === "invoices") statements.push({ sql: "DELETE FROM invoice_items WHERE invoice_id = ?", params: [params.id] });
+      if (params.entity === "invoices") {
+        statements.push({ sql: "DELETE FROM invoice_items WHERE invoice_id = ?", params: [params.id] });
+        // A payment row that outlived its invoice would still be counted by any
+        // report that sums payments, so purging the invoice takes them with it.
+        statements.push({ sql: "DELETE FROM invoice_payments WHERE invoice_id = ?", params: [params.id] });
+      }
       if (params.entity === "orders") statements.push({ sql: "DELETE FROM order_items WHERE order_id = ?", params: [params.id] });
       if (params.entity === "conversations") statements.push({ sql: "DELETE FROM messages WHERE conversation_id = ?", params: [params.id] });
       if (params.entity === "products") {
