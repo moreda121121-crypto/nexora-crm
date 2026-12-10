@@ -233,7 +233,7 @@ export default function InvoicePrint({ id }: { id: string }) {
            true one-dot hairline. It is only scaled at print time (see below). */
         .thermal .sheet { width: 576px; padding: 0 24px; box-sizing: border-box; font-family: "Cairo", "Noto Kufi Arabic", "Segoe UI", Tahoma, Arial, sans-serif; color: #000; background: #fff; }
         .thermal .r-header { text-align: center; padding: 10px 0 6px; }
-        .thermal .r-logo-img { width: 210px; height: auto; display: block; margin: 0 auto 8px; }
+        .thermal .r-logo-img { width: 384px; height: auto; display: block; margin: 0 auto 8px; }
         .thermal .r-title { font-size: 42px; font-weight: 800; line-height: 1.12; }
         .thermal .r-title-en { font-size: 13px; font-weight: 600; letter-spacing: 0.32em; text-transform: uppercase; margin-top: 8px; }
         .thermal .r-rule { border-top: 1px solid #000; }
