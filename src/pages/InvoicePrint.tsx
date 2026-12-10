@@ -96,10 +96,19 @@ export default function InvoicePrint({ id }: { id: string }) {
   // complete receipt. An upload replaces it; "none" turns it off for good.
   const logoSetting = String(settings.receipt_logo ?? "");
   const receiptLogo = logoSetting === "none" ? "" : logoSetting || DEFAULT_RECEIPT_LOGO;
-  const receiptCashier = String(settings.receipt_cashier || settings.workspace_name || "");
+  // A customer receipt names the person on the till, not the software.
+  const receiptCashier = String(settings.receipt_cashier || "Admin");
   const receiptShift = String(settings.receipt_shift || "1");
-  const receiptTitleAr = String(settings.receipt_title_ar || "شركة عمر افندي");
-  const receiptTitleEn = String(settings.receipt_title_en ?? "OMAR EFFENDI QUALITY WAY");
+  // The shop name on his documents is just عمر أفندي; the word شركة does not
+  // appear on anything he hands a customer.
+  const receiptTitleAr = String(settings.receipt_title_ar || "عمر أفندي");
+  // The emblem already carries the name, so the printed Arabic name line is a
+  // setting that ships off. A document that wants it back turns it on.
+  const showReceiptName = String(settings.receipt_show_name || "0") === "1";
+  const showReceiptNameEn = String(settings.receipt_show_name_en || "0") === "1";
+  // The emblem he actually uses reads QUALITY WEAR, so the printed line matches
+  // it rather than the old template's QUALITY WAY.
+  const receiptTitleEn = String(settings.receipt_title_en ?? "OMAR EFFENDI QUALITY WEAR");
   const receiptShop = String(settings.receipt_shop || receiptTitleAr);
   const receiptPhone = String(settings.receipt_phone || "");
   const receiptFooterLines = String(
@@ -149,29 +158,30 @@ export default function InvoicePrint({ id }: { id: string }) {
         .thermal .r-title { font-size: 42px; font-weight: 800; line-height: 1.12; }
         .thermal .r-title-en { font-size: 13px; font-weight: 600; letter-spacing: 0.32em; text-transform: uppercase; margin-top: 8px; }
         .thermal .r-rule { border-top: 1px solid #000; }
-        .thermal .r-meta { display: grid; grid-template-columns: 1fr 1fr; gap: 6px 20px; padding: 14px 0; font-size: 17px; }
+        .thermal .r-meta { display: grid; grid-template-columns: 1fr 1fr; gap: 8px 20px; padding: 16px 0; font-size: 19px; }
         .thermal .r-kv { display: flex; gap: 10px; align-items: baseline; }
         .thermal .r-k { width: 74px; flex: none; opacity: 0.58; }
         .thermal .r-v { font-weight: 600; }
         .thermal .r-head, .thermal .r-nums { display: grid; grid-template-columns: 1fr 96px 52px 116px; }
-        .thermal .r-head { font-size: 14px; letter-spacing: 0.04em; opacity: 0.62; padding-bottom: 8px; border-bottom: 1px solid #000; }
+        .thermal .r-head { font-size: 17px; letter-spacing: 0.03em; opacity: 0.7; padding-bottom: 9px; border-bottom: 1px solid #000; }
         .thermal .r-head span:not(:first-child), .thermal .r-nums span { text-align: end; }
         .thermal .r-item { padding: 12px 0 10px; break-inside: avoid; }
-        .thermal .r-name { font-size: 19px; font-weight: 600; line-height: 1.5; overflow-wrap: anywhere; }
-        .thermal .r-nums { font-size: 17px; line-height: 1.6; }
+        .thermal .r-name { font-size: 20px; font-weight: 600; line-height: 1.5; overflow-wrap: anywhere; }
+        .thermal .r-nums { font-size: 18px; line-height: 1.6; }
         .thermal .r-nums span:first-child { grid-column: 2; }
         .thermal .r-totals { padding: 16px 0 6px; border-top: 1px solid #000; }
         .thermal .r-tgrid { display: grid; grid-template-columns: 1fr 1fr; gap: 0 24px; align-items: end; padding-bottom: 12px; }
         .thermal .r-tcell { display: flex; flex-direction: column; gap: 4px; }
         .thermal .r-tcell.end { align-items: flex-end; text-align: end; }
-        .thermal .r-tlabel { font-size: 15px; opacity: 0.62; }
+        .thermal .r-tlabel { font-size: 18px; opacity: 0.7; }
         .thermal .r-tbig { font-size: 40px; font-weight: 800; line-height: 1.05; }
         .thermal .r-tmid { font-size: 24px; font-weight: 700; line-height: 1.1; }
-        .thermal .r-tline { display: flex; justify-content: space-between; gap: 12px; font-size: 17px; line-height: 2; }
+        .thermal .r-tline { display: flex; justify-content: space-between; gap: 12px; font-size: 18px; line-height: 2; }
+        .thermal .r-tgrid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 0 24px; }
         .thermal .r-tline strong { font-weight: 700; }
-        .thermal .r-footer { text-align: center; font-size: 15px; line-height: 1.75; padding: 16px 0 26px; border-top: 1px solid #000; margin-top: 14px; }
+        .thermal .r-footer { text-align: center; font-size: 17px; line-height: 1.8; padding: 16px 0 26px; border-top: 1px solid #000; margin-top: 14px; }
         .thermal .r-shop { font-weight: 800; font-size: 21px; margin-top: 10px; }
-        .thermal .r-phone { font-size: 17px; font-weight: 600; margin-top: 4px; }
+        .thermal .r-phone { font-size: 18px; font-weight: 600; margin-top: 5px; }
       `}</style>
 
       <div className={`print-page ${format}`}>
@@ -214,7 +224,7 @@ export default function InvoicePrint({ id }: { id: string }) {
                     </div>
                   </div>
                   <div style={{ marginTop: 12, fontSize: 10, color: "#6f6880", lineHeight: 1.7 }}>
-                    {settings.workspace_name}
+                    {settings.receipt_title_ar || settings.workspace_name}
                     <br />
                     Cairo, Egypt
                     <br />
@@ -338,14 +348,14 @@ export default function InvoicePrint({ id }: { id: string }) {
             <div className="sheet thermal-sheet" ref={sheetRef}>
               <div className="r-header">
                 {receiptLogo ? <img className="r-logo-img" src={receiptLogo} alt="" /> : null}
-                <div className="r-title">{receiptTitleAr}</div>
-                {receiptTitleEn ? <div className="r-title-en">{receiptTitleEn}</div> : null}
+                {showReceiptName ? <div className="r-title">{receiptTitleAr}</div> : null}
+                {showReceiptNameEn && receiptTitleEn ? <div className="r-title-en">{receiptTitleEn}</div> : null}
               </div>
               <div className="r-rule" />
               <div className="r-meta">
                 <div className="r-kv">
                   <span className="r-k">{t("receipt.date")}</span>
-                  <span className="r-v">{receiptStamp}</span>
+                  <span className="r-v" dir="ltr">{receiptStamp}</span>
                 </div>
                 <div className="r-kv">
                   <span className="r-k">{t("receipt.cashier")}</span>
@@ -403,13 +413,15 @@ export default function InvoicePrint({ id }: { id: string }) {
                   <span>{t("receipt.paid")}</span>
                   <strong>{money(totals.total, cur, locale)}</strong>
                 </div>
-                <div className="r-tline">
-                  <span>{t("receipt.due")}</span>
-                  <strong>{money(0, cur, locale)}</strong>
-                </div>
-                <div className="r-tline">
-                  <span>{t("receipt.discount")}</span>
-                  <strong>{money(Number(invoice.discount) || 0, cur, locale)}</strong>
+                <div className="r-tgrid2">
+                  <div className="r-tline">
+                    <span>{t("receipt.due")}</span>
+                    <strong>{money(0, cur, locale)}</strong>
+                  </div>
+                  <div className="r-tline">
+                    <span>{t("receipt.discount")}</span>
+                    <strong>{money(Number(invoice.discount) || 0, cur, locale)}</strong>
+                  </div>
                 </div>
               </div>
               <div className="r-footer">

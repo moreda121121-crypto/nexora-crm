@@ -384,10 +384,10 @@ export default function Settings() {
               </div>
             </Field>
             <Field label={t("settings.receiptTitleAr")}>
-              <Input value={settings.receipt_title_ar ?? "شركة عمر افندي"} disabled={!editable} onChange={(e) => setSettings({ ...settings, receipt_title_ar: e.target.value })} />
+              <Input value={settings.receipt_title_ar ?? "عمر أفندي"} disabled={!editable} onChange={(e) => setSettings({ ...settings, receipt_title_ar: e.target.value })} />
             </Field>
             <Field label={t("settings.receiptTitleEn")}>
-              <Input value={settings.receipt_title_en ?? "OMAR EFFENDI QUALITY WAY"} disabled={!editable} dir="ltr" onChange={(e) => setSettings({ ...settings, receipt_title_en: e.target.value })} />
+              <Input value={settings.receipt_title_en ?? "OMAR EFFENDI QUALITY WEAR"} disabled={!editable} dir="ltr" onChange={(e) => setSettings({ ...settings, receipt_title_en: e.target.value })} />
             </Field>
             <Field label={t("settings.receiptCashier")}>
               <Input value={settings.receipt_cashier || ""} disabled={!editable} onChange={(e) => setSettings({ ...settings, receipt_cashier: e.target.value })} />
@@ -400,6 +400,28 @@ export default function Settings() {
             </Field>
             <Field label={t("settings.receiptPhone")}>
               <Input value={settings.receipt_phone || ""} disabled={!editable} dir="ltr" onChange={(e) => setSettings({ ...settings, receipt_phone: e.target.value })} />
+            </Field>
+            <Field label={t("settings.receiptShowName")} hint={t("settings.receiptShowNameHint")}>
+              <Select
+                value={settings.receipt_show_name === "1" ? "1" : "0"}
+                disabled={!editable}
+                options={[
+                  { value: "0", label: t("settings.receiptShowNameOff") },
+                  { value: "1", label: t("settings.receiptShowNameOn") },
+                ]}
+                onChange={(e) => setSettings({ ...settings, receipt_show_name: e.target.value })}
+              />
+            </Field>
+            <Field label={t("settings.receiptShowNameEn")} hint={t("settings.receiptShowNameEnHint")}>
+              <Select
+                value={settings.receipt_show_name_en === "1" ? "1" : "0"}
+                disabled={!editable}
+                options={[
+                  { value: "0", label: t("settings.receiptShowNameOff") },
+                  { value: "1", label: t("settings.receiptShowNameOn") },
+                ]}
+                onChange={(e) => setSettings({ ...settings, receipt_show_name_en: e.target.value })}
+              />
             </Field>
             <Field label={t("settings.taxRate")} hint={t("settings.taxRateHint")}>
               <Input

@@ -11,6 +11,61 @@
   </head>
   <body>
     <div id="root"></div>
+    <script>
+      // A deploy replaces the hashed JavaScript files. A tab that was already
+      // open asks for an old one, gets a 404, and the screen goes blank.
+      // Reload once; if the reload also fails, show a way out instead of a
+      // blank page. The flag clears itself after the app has loaded, so this
+      // can never turn into a reload loop.
+      (function () {
+        var key = "nx_chunk_reload";
+        function staleChunk(message) {
+          return /dynamically imported module|Importing a module script failed|ChunkLoadError|Loading chunk .* failed/i.test(String(message || ""));
+        }
+        function showNotice() {
+          if (document.getElementById("nx-stale")) return;
+          var box = document.createElement("div");
+          box.id = "nx-stale";
+          box.setAttribute("dir", "rtl");
+          box.setAttribute(
+            "style",
+            "position:fixed;inset:0;display:flex;align-items:center;justify-content:center;flex-direction:column;gap:16px;background:#f6f4fb;font-family:system-ui,-apple-system,'Segoe UI',sans-serif;text-align:center;padding:24px;z-index:9999"
+          );
+          var text = document.createElement("p");
+          text.setAttribute("style", "font-size:17px;line-height:1.7;color:#151220;margin:0;max-width:340px");
+          text.textContent = "الصفحة محتاجة تحديث بعد تحديث النظام. اضغط الزر وهترجع زي ما هي، ومفيش أي بيانات هتضيع.";
+          var button = document.createElement("button");
+          button.setAttribute(
+            "style",
+            "font:inherit;font-weight:700;padding:12px 22px;border-radius:10px;border:0;background:#4C1D95;color:#fff;cursor:pointer"
+          );
+          button.textContent = "تحديث الصفحة";
+          button.onclick = function () {
+            sessionStorage.removeItem(key);
+            window.location.reload();
+          };
+          box.appendChild(text);
+          box.appendChild(button);
+          document.body.appendChild(box);
+        }
+        function recover(message) {
+          if (!staleChunk(message)) return;
+          if (sessionStorage.getItem(key) === "1") {
+            showNotice();
+            return;
+          }
+          sessionStorage.setItem(key, "1");
+          window.location.reload();
+        }
+        window.addEventListener("error", function (event) { recover(event && event.message); }, true);
+        window.addEventListener("unhandledrejection", function (event) {
+          var reason = event && event.reason;
+          recover(reason && (reason.message || reason));
+        });
+        // The app rendered, so the next deploy gets its own single reload.
+        window.setTimeout(function () { sessionStorage.removeItem(key); }, 8000);
+      })();
+    </script>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>

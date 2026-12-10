@@ -704,7 +704,7 @@ export const routes2: Route[] = [
         "storefront_name", "storefront_tagline", "storefront_accent", "storefront_whatsapp",
         "storefront_currency", "storefront_products", "virustotal_key", "audit_retention_days",
         "receipt_logo", "receipt_cashier", "receipt_shift", "receipt_footer", "receipt_shop", "receipt_phone",
-        "receipt_title_ar", "receipt_title_en", "invoice_tax_rate",
+        "receipt_title_ar", "receipt_title_en", "receipt_show_name", "receipt_show_name_en", "invoice_tax_rate",
       ];
       const statements: Stmt[] = [];
       for (const key of allowed) {

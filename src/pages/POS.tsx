@@ -176,8 +176,8 @@ export default function POS() {
     const { invoice, items, totals, settings } = data;
     const cur = invoice.currency || currency;
     const out: ReceiptLine[] = [];
-    out.push({ text: settings.receipt_shop || "شركة عمر افندي", size: 30, bold: true, align: "center" });
-    out.push({ text: settings.receipt_title_en || "OMAR EFFENDI QUALITY WAY", size: 17, align: "center", gap: 4 });
+    out.push({ text: settings.receipt_shop || settings.receipt_title_ar || "عمر أفندي", size: 30, bold: true, align: "center" });
+    out.push({ text: settings.receipt_title_en || "OMAR EFFENDI QUALITY WEAR", size: 17, align: "center", gap: 4 });
     out.push({ rule: true });
     out.push({ text: `التاريخ  ${stamp(new Date(invoice.issue_date || Date.now()))}`, size: 19, align: "left" });
     out.push({ text: `الكاشير  ${settings.receipt_cashier || "NEXORA CRM"}`, size: 19, align: "left" });
@@ -201,7 +201,7 @@ export default function POS() {
     for (const row of String(settings.receipt_footer || "دروج الاول: شارع مؤسسة الزكاة امام كوبري ابروج").split("\n")) {
       if (row.trim()) out.push({ text: row.trim(), size: 17, align: "center" });
     }
-    out.push({ text: settings.receipt_shop || "شركة عمر افندي", size: 22, bold: true, align: "center", gap: 4 });
+    out.push({ text: settings.receipt_shop || settings.receipt_title_ar || "عمر أفندي", size: 22, bold: true, align: "center", gap: 4 });
     out.push({ text: settings.receipt_phone || "01119072247", size: 19, align: "center", gap: 6 });
     return out;
   };
