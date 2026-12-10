@@ -408,7 +408,9 @@ export default function InvoicePrint({ id }: { id: string }) {
             </div>
           ) : (
             <div className="thermal-wrap">
-              <div className="sheet thermal-sheet" ref={sheetRef}>
+              {/* The wrap is LTR so the print transform can scale from a fixed
+                  corner; the sheet keeps the language's own direction. */}
+              <div className="sheet thermal-sheet" dir={locale === "ar" ? "rtl" : "ltr"} ref={sheetRef}>
               <div className="r-header">
                 {receiptLogo ? <img className="r-logo-img" src={receiptLogo} alt="" /> : null}
                 {showReceiptName ? <div className="r-title">{receiptTitleAr}</div> : null}
