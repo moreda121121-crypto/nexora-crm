@@ -465,17 +465,11 @@ export default function InvoicePrint({ id }: { id: string }) {
               </div>
               <div className="r-rule" />
               <div className="r-meta">
-                <div className="r-kv">
-                  <span className="r-k">{t("receipt.date")}</span>
-                  <span className="r-v" dir="ltr">{receiptStamp}</span>
-                </div>
-                <div className="r-kv">
-                  <span className="r-k">{t("receipt.cashier")}</span>
-                  <span className="r-v">{receiptCashier}</span>
-                </div>
-                {/* The customer is printed only when there is one: an invoice
-                    with no customer gets no customer rows at all, rather than a
-                    label with nothing beside it. */}
+                {/* Who the invoice is for comes first, above the date and the
+                    cashier: his customer is the person reading the slip. Both
+                    values are the ones stored on the contact he picked on the
+                    invoice, never something typed at the till, and both rows
+                    disappear when no customer was selected. */}
                 {invoice.contact_name ? (
                   <div className="r-kv">
                     <span className="r-k">{t("receipt.customer")}</span>
@@ -488,6 +482,14 @@ export default function InvoicePrint({ id }: { id: string }) {
                     <span className="r-v" dir="ltr">{invoice.contact_phone}</span>
                   </div>
                 ) : null}
+                <div className="r-kv">
+                  <span className="r-k">{t("receipt.date")}</span>
+                  <span className="r-v" dir="ltr">{receiptStamp}</span>
+                </div>
+                <div className="r-kv">
+                  <span className="r-k">{t("receipt.cashier")}</span>
+                  <span className="r-v">{receiptCashier}</span>
+                </div>
                 <div className="r-kv">
                   <span className="r-k">{t("receipt.bon")}</span>
                   <span className="r-v">{invoice.number}</span>
