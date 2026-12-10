@@ -320,7 +320,16 @@ export default function Products() {
       setForm(null);
       await load();
     } catch (e: any) {
-      toast.push(e.status === 403 ? t("error.forbidden") : e.code === "code_taken" ? t("products.codeTaken") : t("error.generic"), "error");
+      toast.push(
+        e.status === 403
+          ? t("error.forbidden")
+          : e.code === "code_in_trash"
+            ? t("products.codeInTrash")
+            : e.code === "code_taken"
+              ? t("products.codeTaken")
+              : t("error.generic"),
+        "error"
+      );
     } finally {
       setSaving(false);
     }

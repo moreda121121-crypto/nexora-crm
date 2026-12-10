@@ -94,6 +94,7 @@ const RECORD_TABLES: Record<string, string> = {
   invoices: "invoices",
   orders: "orders",
   conversations: "conversations",
+  products: "products",
 };
 
 // Insert order respects foreign keys: parents first, children after.
@@ -952,6 +953,9 @@ export const routes3: Route[] = [
         ["invoices", "invoices", "number"],
         ["orders", "orders", "number"],
         ["conversations", "conversations", "channel"],
+        // Products were never in here, so a deleted item kept its code reserved
+        // with no way to see it or get rid of it.
+        ["products", "products", "name"],
       ];
       const rows: any[] = [];
       for (const [entity, table, label] of entities) {
@@ -975,6 +979,17 @@ export const routes3: Route[] = [
       if (!(await can(env, user, "restore_records"))) return fail("forbidden", 403);
       const table = RECORD_TABLES[params.entity];
       if (!table) return fail("unknown_entity", 404);
+      // Restoring a product whose code has since been given to a live item would
+      // break the code the shop already prints, so it is refused by name.
+      if (params.entity === "products") {
+        const row = await one<any>(env, "SELECT code FROM products WHERE id = ?", [params.id]);
+        const clash = await one<{ id: string }>(
+          env,
+          "SELECT id FROM products WHERE deleted_at IS NULL AND id <> ? AND upper(code) = upper(?)",
+          [params.id, String(row?.code || "")]
+        );
+        if (clash) return fail("code_taken", 409);
+      }
       await exec(env, `UPDATE ${table} SET deleted_at = NULL, deleted_by = NULL WHERE id = ?`, [params.id]);
       await audit(env, user.id, `${params.entity}.restore`, params.entity, params.id, "record restored");
       return json({ ok: true });
@@ -992,6 +1007,13 @@ export const routes3: Route[] = [
       if (params.entity === "invoices") statements.push({ sql: "DELETE FROM invoice_items WHERE invoice_id = ?", params: [params.id] });
       if (params.entity === "orders") statements.push({ sql: "DELETE FROM order_items WHERE order_id = ?", params: [params.id] });
       if (params.entity === "conversations") statements.push({ sql: "DELETE FROM messages WHERE conversation_id = ?", params: [params.id] });
+      if (params.entity === "products") {
+        // Purging a product is also how its code is freed: the code column is
+        // unique across deleted rows too, so the row has to go.
+        statements.push({ sql: "UPDATE invoice_items SET product_id = NULL WHERE product_id = ?", params: [params.id] });
+        statements.push({ sql: "UPDATE order_items SET product_id = NULL WHERE product_id = ?", params: [params.id] });
+        statements.push({ sql: "DELETE FROM stock_movements WHERE product_id = ?", params: [params.id] });
+      }
       statements.push({ sql: `DELETE FROM ${table} WHERE id = ?`, params: [params.id] });
       await run(env, statements);
       await audit(env, user.id, `${params.entity}.hard_delete`, params.entity, params.id, "permanent delete");

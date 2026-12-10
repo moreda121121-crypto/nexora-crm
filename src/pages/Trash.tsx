@@ -13,6 +13,7 @@ const ENTITY_LABEL: Record<string, string> = {
   invoices: "invoices",
   orders: "orders",
   conversations: "conversations",
+  products: "products",
 };
 
 export default function Trash() {

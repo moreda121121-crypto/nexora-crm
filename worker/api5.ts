@@ -187,8 +187,8 @@ export const routes5: Route[] = [
       const name = text(body?.name, 160);
       if (!name) return fail("name_required");
       const code = text(body?.code, 32).toUpperCase() || (await nextCode(env));
-      const clash = await one<{ id: string }>(env, "SELECT id FROM products WHERE upper(code) = ?", [code]);
-      if (clash) return fail("code_taken", 409);
+      const clash = await one<{ id: string; deleted_at: string | null }>(env, "SELECT id, deleted_at FROM products WHERE upper(code) = ?", [code]);
+      if (clash) return fail(clash.deleted_at ? "code_in_trash" : "code_taken", 409);
       const barcode = text(body?.barcode, 64);
       if (barcode) {
         const barcodeClash = await one<{ id: string }>(env, "SELECT id FROM products WHERE deleted_at IS NULL AND upper(barcode) = upper(?)", [barcode]);
@@ -290,8 +290,8 @@ export const routes5: Route[] = [
       if (body?.code !== undefined) {
         const code = text(body.code, 32).toUpperCase();
         if (!code) return fail("code_required");
-        const clash = await one<{ id: string }>(env, "SELECT id FROM products WHERE upper(code) = ? AND id != ?", [code, params.id]);
-        if (clash) return fail("code_taken", 409);
+        const clash = await one<{ id: string; deleted_at: string | null }>(env, "SELECT id, deleted_at FROM products WHERE upper(code) = ? AND id != ?", [code, params.id]);
+        if (clash) return fail(clash.deleted_at ? "code_in_trash" : "code_taken", 409);
         set("code", code);
       }
       if (!fields.length) return fail("nothing_to_update");
@@ -357,9 +357,9 @@ export const routes5: Route[] = [
           continue;
         }
         const code = text(row?.code, 32).toUpperCase() || (await nextCode(env));
-        const clash = await one<{ id: string }>(env, "SELECT id FROM products WHERE upper(code) = ?", [code]);
+        const clash = await one<{ id: string; deleted_at: string | null }>(env, "SELECT id, deleted_at FROM products WHERE upper(code) = ?", [code]);
         if (clash) {
-          skipped.push({ name, reason: "code_taken" });
+          skipped.push({ name, reason: clash.deleted_at ? "code_in_trash" : "code_taken" });
           continue;
         }
         const sizes = cleanSizes(row?.sizes);
