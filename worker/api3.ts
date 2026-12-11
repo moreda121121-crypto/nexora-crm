@@ -422,7 +422,7 @@ export const routes3: Route[] = [
     path: "/api/integrations/email",
     handler: async ({ env, user, body }) => {
       requireUser({ env, user } as Ctx);
-      if (!(await can(env, user, "manage_settings"))) return fail("forbidden", 403);
+      if (!(await can(env, user, "manage_system"))) return fail("forbidden", 403);
       const provider = String(body?.provider || "none").toLowerCase();
       if (!["none", "resend", "postmark"].includes(provider)) return fail("unsupported_provider");
       const statements: Stmt[] = [
@@ -443,7 +443,7 @@ export const routes3: Route[] = [
     path: "/api/integrations/email/test",
     handler: async ({ env, user, body }) => {
       requireUser({ env, user } as Ctx);
-      if (!(await can(env, user, "manage_settings"))) return fail("forbidden", 403);
+      if (!(await can(env, user, "manage_system"))) return fail("forbidden", 403);
       const to = String(body?.to || user.email || "").trim();
       if (!to) return fail("no_recipient");
       const result = await sendEmail(env, {
@@ -460,7 +460,7 @@ export const routes3: Route[] = [
     path: "/api/integrations/meta",
     handler: async ({ env, user, body }) => {
       requireUser({ env, user } as Ctx);
-      if (!(await can(env, user, "manage_settings"))) return fail("forbidden", 403);
+      if (!(await can(env, user, "manage_system"))) return fail("forbidden", 403);
       const map: Record<string, string> = {
         meta_app_id: "app_id",
         meta_verify_token: "verify_token",
@@ -505,7 +505,7 @@ export const routes3: Route[] = [
     path: "/api/channels",
     handler: async ({ env, user, body }) => {
       requireUser({ env, user } as Ctx);
-      if (!(await can(env, user, "manage_settings"))) return fail("forbidden", 403);
+      if (!(await can(env, user, "manage_system"))) return fail("forbidden", 403);
       const kind = String(body?.kind || "").toLowerCase();
       if (!["whatsapp", "instagram", "facebook", "email"].includes(kind)) return fail("invalid_channel");
       const name = String(body?.name || "").trim();

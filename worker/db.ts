@@ -419,7 +419,7 @@ const SCHEMA_V2 = [
   `CREATE INDEX IF NOT EXISTS idx_users_token ON users(ics_token)`,
 ];
 
-const LATEST_VERSION = 12;
+const LATEST_VERSION = 13;
 
 // ── legacy tables (databases created before schema v2) ─────────────────────
 export const LEGACY_COLUMNS: Record<string, string[]> = {
@@ -448,19 +448,34 @@ export const DEFAULT_STAGES = [
   { key: "lost", name_en: "Lost", name_ar: "خسارة", position: 6, probability: 0, color: "#B4443C" },
 ];
 
+// Three levels, spelled out, because a shop only has three kinds of person in it:
+// the technician who runs the software, the owner whose money it is, and whoever
+// is standing at the counter. Everything the app enforces is derived from here.
+//   admin  — the technical administrator: settings, people, deletion, hard
+//            deletion, integrations, security, backups, and every financial view.
+//   owner  — صاحب المكان: sees the whole business and its money and reports, can
+//            change the shop's own settings, and is one of only two people who can
+//            delete an invoice. Not user management, not the technical screens.
+//   sales  — the counter: customers, invoices, the cashier and their own shift.
+//            Takes payments, prints, and never sees settings, other shifts,
+//            purchases, the accounts screens or a delete button.
 export const DEFAULT_ROLE_PERMISSIONS: Record<string, string[]> = {
-  owner: [
-    "view_all", "edit_records", "delete_records", "manage_staff", "manage_settings",
+  admin: [
+    "view_all", "edit_records", "delete_records", "manage_staff", "manage_settings", "manage_system",
     "manage_finance", "view_finance", "assign_records", "restore_records", "hard_delete",
     "manage_products",
   ],
-  admin: [
-    "view_all", "edit_records", "delete_records", "manage_staff", "manage_finance",
-    "view_finance", "assign_records", "restore_records", "manage_products",
+  owner: [
+    "view_all", "edit_records", "delete_records", "manage_settings",
+    "manage_finance", "view_finance", "assign_records", "restore_records",
+    "manage_products",
   ],
-  manager: ["view_all", "edit_records", "assign_records", "view_finance", "delete_records", "restore_records", "manage_products"],
-  agent: ["edit_records"],
-  viewer: [],
+  sales: ["view_all", "edit_records", "manage_finance"],
+  // Older workspaces may still carry these names. They map onto the three above
+  // rather than existing as a fourth kind of person nobody can explain.
+  manager: ["view_all", "edit_records", "manage_finance", "view_finance", "delete_records", "restore_records", "manage_products"],
+  agent: ["view_all", "edit_records", "manage_finance"],
+  viewer: ["view_all"],
 };
 
 // ── migrations ─────────────────────────────────────────────────────────────
@@ -478,6 +493,20 @@ const rebuild = (table: string, definition: string) => {
 };
 
 export const MIGRATIONS: Migration[] = [
+  {
+    // Three levels, written down where the server reads them: admin, owner
+    // (صاحب المكان) and sales. The stored map is replaced rather than merged so
+    // an older workspace gets the same rules as a new one, and the roles people
+    // already have are renamed onto the three.
+    version: 13,
+    name: "three_permission_levels",
+    statements: [
+      `INSERT OR REPLACE INTO settings (key, value) VALUES ('role_permissions', '${js}')`,
+      "UPDATE users SET role = 'sales' WHERE role = 'agent'",
+      "UPDATE users SET role = 'sales' WHERE role = 'viewer'",
+      "UPDATE users SET role = 'owner' WHERE role = 'manager'",
+    ],
+  },
   {
     // What the goods cost, and where the cash actually is. A purchase invoice
     // brings stock in at a real unit cost, so the shop can say what it paid

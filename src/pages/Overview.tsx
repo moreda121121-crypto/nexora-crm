@@ -46,7 +46,7 @@ function OverviewSkeleton({ t, name }: { t: (k: string) => string; name: string 
 }
 
 export default function Overview({ navigate }: { navigate: (p: string) => void }) {
-  const { t, locale, currency, boot } = useApp();
+  const { t, locale, currency, boot, can, navigate } = useApp();
   const [data, setData] = useState<any>(null);
   const [loading, setLoading] = useState(true);
 
@@ -104,6 +104,23 @@ export default function Overview({ navigate }: { navigate: (p: string) => void }
           </Button>
         </div>
       </div>
+
+      {/* The first thing an admin should see is the door to the people screen:
+          who can sign in, and at what level. */}
+      {can("manage_staff") ? (
+        <button className="admin-cta" onClick={() => navigate("/users")}>
+          <span className="admin-cta-icon">
+            <Icon name="users" size={20} />
+          </span>
+          <span className="admin-cta-body">
+            <strong>{t("users.title")}</strong>
+            <span>{t("users.subtitle")}</span>
+          </span>
+          <span className="admin-cta-go">
+            {t("users.add")} <Icon name="chevronLeft" size={14} />
+          </span>
+        </button>
+      ) : null}
 
       <div className="cards cards-3">
         {kpis.map((k) => (

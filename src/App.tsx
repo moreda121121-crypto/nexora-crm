@@ -14,6 +14,7 @@ const Invoices = lazy(() => import("./pages/Invoices"));
 const InvoicePrint = lazy(() => import("./pages/InvoicePrint"));
 const DrawerPage = lazy(() => import("./pages/DrawerPage"));
 const Purchases = lazy(() => import("./pages/Purchases"));
+const Users = lazy(() => import("./pages/Users"));
 const LabelPrint = lazy(() => import("./pages/LabelPrint"));
 const Orders = lazy(() => import("./pages/Orders"));
 const Products = lazy(() => import("./pages/Products"));
@@ -55,22 +56,26 @@ export const useApp = () => {
   return ctx;
 };
 
-const NAV: { key: string; path: string; icon: string }[] = [
-  { key: "overview", path: "/overview", icon: "overview" },
-  { key: "leads", path: "/leads", icon: "leads" },
-  { key: "contacts", path: "/contacts", icon: "contacts" },
-  { key: "pipeline", path: "/pipeline", icon: "pipeline" },
-  { key: "conversations", path: "/conversations", icon: "conversations" },
-  { key: "tasks", path: "/tasks", icon: "tasks" },
-  { key: "calendar", path: "/calendar", icon: "calendar" },
-  { key: "pos", path: "/pos", icon: "store" },
-  { key: "invoices", path: "/invoices", icon: "invoices" },
-  { key: "purchases", path: "/purchases", icon: "orders" },
-  { key: "drawer", path: "/drawer", icon: "drawer" },
-  { key: "orders", path: "/orders", icon: "orders" },
-  { key: "products", path: "/products", icon: "store" },
-  { key: "staff", path: "/staff", icon: "staff" },
-  { key: "trash", path: "/trash", icon: "trash" },
+// The menu is the first thing that shows a person's level. Each item names the
+// permission it needs, and the server enforces the same permission on its data,
+// so hiding a link is a convenience rather than the security.
+const NAV: { key: string; path: string; icon: string; perm: string }[] = [
+  { key: "overview", path: "/overview", icon: "overview", perm: "view_finance" },
+  { key: "leads", path: "/leads", icon: "leads", perm: "view_finance" },
+  { key: "contacts", path: "/contacts", icon: "contacts", perm: "view_all" },
+  { key: "pipeline", path: "/pipeline", icon: "pipeline", perm: "view_finance" },
+  { key: "conversations", path: "/conversations", icon: "conversations", perm: "view_finance" },
+  { key: "tasks", path: "/tasks", icon: "tasks", perm: "view_finance" },
+  { key: "calendar", path: "/calendar", icon: "calendar", perm: "view_finance" },
+  { key: "pos", path: "/pos", icon: "store", perm: "edit_records" },
+  { key: "invoices", path: "/invoices", icon: "invoices", perm: "edit_records" },
+  { key: "purchases", path: "/purchases", icon: "orders", perm: "view_finance" },
+  { key: "drawer", path: "/drawer", icon: "drawer", perm: "edit_records" },
+  { key: "orders", path: "/orders", icon: "orders", perm: "view_finance" },
+  { key: "products", path: "/products", icon: "store", perm: "view_finance" },
+  { key: "users", path: "/users", icon: "users", perm: "manage_staff" },
+  { key: "staff", path: "/staff", icon: "staff", perm: "manage_staff" },
+  { key: "trash", path: "/trash", icon: "trash", perm: "view_finance" },
 ];
 
 function usePath() {
@@ -357,7 +362,7 @@ function Shell({
 
         <div className="nav-label">{t("nav.workspace")}</div>
         <nav className="nav">
-          {NAV.map((item) => {
+          {NAV.filter((item) => can(item.perm)).map((item) => {
             const active = root === item.path.slice(1) || (item.key === "conversations" && root === "conversations");
             const badge =
               item.key === "conversations" ? counts.unread : item.key === "tasks" ? counts.tasks : 0;
@@ -393,7 +398,13 @@ function Shell({
               <Avatar name={me.name} hue={me.hue} size={32} />
               <div className="user-meta">
                 <strong>{me.name}</strong>
-                <span>{t(`staff.${me.role}`)}</span>
+                <span className="role-line">
+                  {me.role === "admin"
+                    ? t("users.roleAdmin")
+                    : me.role === "owner"
+                    ? t("users.roleOwner")
+                    : t("users.roleSales")}
+                </span>
               </div>
               <Icon name="chevronDown" size={14} />
             </button>
@@ -506,6 +517,8 @@ function Routes({ path, navigate, boot, can }: { path: string; navigate: (p: str
       return <Invoices key="archive" id={parts[1]} />;
     case "purchases":
       return <Purchases />;
+    case "users":
+      return <Users />;
     case "drawer":
       return <DrawerPage />;
     case "orders":

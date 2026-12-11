@@ -163,6 +163,9 @@ export const routes6: Route[] = [
     path: "/api/purchases",
     handler: async ({ env, user }) => {
       requireUser({ env, user } as Ctx);
+      // Purchases are the shop's buying and its cost prices: the counter never
+      // sees them, only whoever sees the money.
+      if (!(await can(env, user, "view_finance"))) return fail("forbidden", 403);
       const rows = await all<any>(env, `SELECT p.*, u.name AS user_name,
           (SELECT COUNT(*) FROM purchase_items i WHERE i.purchase_id = p.id) AS lines
         FROM purchase_invoices p LEFT JOIN users u ON u.id = p.created_by
@@ -175,6 +178,7 @@ export const routes6: Route[] = [
     path: "/api/purchases/:id",
     handler: async ({ env, user, params }) => {
       requireUser({ env, user } as Ctx);
+      if (!(await can(env, user, "view_finance"))) return fail("forbidden", 403);
       const purchase = await one<any>(env, "SELECT * FROM purchase_invoices WHERE id = ?", [params.id]);
       if (!purchase) return fail("not_found", 404);
       const items = await all<any>(env, "SELECT * FROM purchase_items WHERE purchase_id = ? ORDER BY position", [params.id]);
@@ -283,7 +287,7 @@ export const routes6: Route[] = [
     path: "/api/purchases/:id/pay",
     handler: async ({ env, user, params, body }) => {
       requireUser({ env, user } as Ctx);
-      if (!(await can(env, user, "manage_finance"))) return fail("forbidden", 403);
+      if (!(await can(env, user, "view_finance"))) return fail("forbidden", 403);
       const purchase = await one<any>(env, "SELECT * FROM purchase_invoices WHERE id = ? AND deleted_at IS NULL", [params.id]);
       if (!purchase) return fail("not_found", 404);
       const amount = Math.round(Number(body?.amount ?? 0) * 100) / 100;

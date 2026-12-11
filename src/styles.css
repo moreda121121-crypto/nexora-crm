@@ -1160,3 +1160,53 @@ html[dir="rtl"] .table tbody tr:hover { box-shadow: inset -2px 0 0 var(--purple)
   .till-newcust .btn { width: 100%; }
   .inv-item-row { grid-template-columns: minmax(0, 1fr) !important; }
 }
+
+/* ── who reaches what, and the role chip beside a name ───────────────────── */
+.perm-table { display: flex; flex-direction: column; }
+.perm-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1.4fr) repeat(3, minmax(0, 1fr));
+  gap: 8px;
+  padding: 9px 4px;
+  border-block-end: 1px solid var(--line);
+  font-size: 13px;
+}
+.perm-row:last-child { border-block-end: 0; }
+.perm-row > span:not(:first-child) { text-align: center; color: var(--ink-2); font-weight: 600; }
+.perm-head { font-size: 11.5px; color: var(--muted); text-transform: uppercase; letter-spacing: 0.04em; }
+.perm-head > span { color: var(--muted) !important; font-weight: 500 !important; }
+.role-line { color: var(--purple-deep); font-weight: 500; }
+.cred-box { display: grid; gap: 10px; margin-top: 10px; }
+.cred-box > div { display: flex; justify-content: space-between; gap: 12px; padding: 10px 12px; border-radius: 10px; background: var(--surface-2); }
+.cred-box span { font-size: 12px; color: var(--muted); }
+.cred-box code { font-size: 13px; font-weight: 600; }
+.admin-cta {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  text-align: start;
+  padding: 14px 16px;
+  margin-bottom: 14px;
+  border-radius: 16px;
+  border: 1px solid #e6dcff;
+  background: linear-gradient(135deg, #f7f3ff 0%, #ffffff 62%);
+  box-shadow: var(--shadow-sm);
+  cursor: pointer;
+  transition: box-shadow var(--t-mid) var(--ease-out), transform var(--t-fast) var(--ease-out), border-color var(--t-mid);
+}
+.admin-cta:hover { box-shadow: var(--shadow-md); transform: translateY(-1px); border-color: #d8c9ff; }
+.admin-cta-icon {
+  width: 40px; height: 40px; border-radius: 12px; flex: none;
+  display: inline-flex; align-items: center; justify-content: center;
+  background: var(--purple-deep); color: #fff;
+  box-shadow: 0 8px 18px -10px rgba(58, 29, 134, 0.9);
+}
+.admin-cta-body { display: flex; flex-direction: column; gap: 3px; flex: 1; min-width: 0; }
+.admin-cta-body strong { font-size: 14.5px; }
+.admin-cta-body span { font-size: 12.5px; color: var(--muted); }
+.admin-cta-go { display: inline-flex; align-items: center; gap: 6px; font-size: 12.5px; font-weight: 600; color: var(--purple-deep); white-space: nowrap; }
+@media (max-width: 760px) {
+  .admin-cta { padding: 12px; gap: 10px; }
+  .admin-cta-go { font-size: 12px; }
+}
