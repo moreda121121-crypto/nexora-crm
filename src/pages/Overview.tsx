@@ -46,7 +46,7 @@ function OverviewSkeleton({ t, name }: { t: (k: string) => string; name: string 
 }
 
 export default function Overview({ navigate }: { navigate: (p: string) => void }) {
-  const { t, locale, currency, boot, can, navigate } = useApp();
+  const { t, locale, currency, boot, can } = useApp();
   const [data, setData] = useState<any>(null);
   const [loading, setLoading] = useState(true);
 
