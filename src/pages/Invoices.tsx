@@ -186,6 +186,25 @@ export default function Invoices({ id, till = false }: { id?: string; till?: boo
     }
   };
 
+  // الكاشير is a page now, not a sheet: after a sale it empties itself and stays
+  // where it is, ready for the next customer.
+  const resetForm = () => {
+    setForm({
+      currency,
+      tax_rate: 0,
+      discount: 0,
+      discount_type: "amount",
+      discount_value: 0,
+      issue_date: isoDay(new Date()),
+      due_date: isoDay(new Date(Date.now() + 14 * 864e5)),
+      status: "draft",
+      payment_method: "cash",
+      paid_amount: "",
+      items: [{ description: "", qty: 1, unit_price: 0 }],
+    });
+    setContactQuery("");
+  };
+
   const setStatus = async (invoiceId: string, status: string) => {
     try {
       await api.patch(`/api/invoices/${invoiceId}`, { status });
@@ -389,298 +408,6 @@ export default function Invoices({ id, till = false }: { id?: string; till?: boo
     }
   };
 
-  if (id) {
-    if (!detail) return <Spinner label={t("common.loading")} />;
-    const { invoice, items, totals } = detail;
-    return (
-      <>
-        <div className="page-head">
-          <div>
-            <button className="btn btn-ghost btn-sm" onClick={() => navigate("/invoices")} style={{ marginBottom: 8 }}>
-              <Icon name="chevronLeft" size={14} /> {t("invoices.title")}
-            </button>
-            <h1 className="page-title">{invoice.number}</h1>
-            <p className="page-sub">
-              {invoice.contact_name} · {fmtDate(invoice.issue_date, locale)}
-            </p>
-          </div>
-          <div className="page-actions">
-            <Pill tone={STATUS_TONE[invoice.status]}>{t(`invoices.${invoice.status}`)}</Pill>
-            {invoice.status === "draft" && can("manage_finance") ? (
-              <Button icon="send" onClick={() => setStatus(invoice.id, "sent")}>
-                {t("invoices.markSent")}
-              </Button>
-            ) : null}
-            {invoice.status === "sent" && can("manage_finance") ? (
-              <Button icon="check" onClick={() => setStatus(invoice.id, "paid")}>
-                {t("invoices.markPaid")}
-              </Button>
-            ) : null}
-            <Button icon="download" loading={pdfBusy} onClick={() => exportPdf(detail)}>
-              {t("invoices.downloadPdf")}
-            </Button>
-            <Button icon="link" loading={shareBusy} onClick={() => shareLink(invoice.id)}>
-              {t("invoices.shareLink")}
-            </Button>
-            {invoice.public_token ? (
-              <Button icon="close" variant="ghost" onClick={() => revokeLink(invoice.id)}>
-                {t("invoices.revokeLink")}
-              </Button>
-            ) : null}
-            <Button icon="mail" loading={sendBusy} onClick={() => sendInvoice(invoice.id)}>
-              {t("invoices.sendEmail")}
-            </Button>
-            <Button icon="printer" onClick={() => print(invoice.id, "a4")}>
-              {t("invoices.printA4")}
-            </Button>
-            <Button icon="printer" variant="primary" onClick={() => print(invoice.id, "thermal")}>
-              {t("invoices.printThermal")}
-            </Button>
-            {directPrintSupported() ? (
-              <>
-                <Button icon="printer" loading={directBusy} onClick={() => printDirect(invoice.id)}>
-                  {t("invoices.printThermalUsb")}
-                </Button>
-                <Button icon="drawer" variant="ghost" loading={drawerBusy} onClick={kickDrawer}>
-                  {t("invoices.openDrawer")}
-                </Button>
-              </>
-            ) : null}
-            {/* An invoice created under the old 14% default keeps that rate until
-                someone says so. This is the one-action way to clear it. */}
-            {Number(invoice.tax_rate) > 0 && can("manage_finance") ? (
-              <ConfirmButton
-                icon="edit"
-                variant="ghost"
-                title={t("invoices.zeroTaxConfirm")}
-                confirmLabel={t("invoices.zeroTax")}
-                cancelLabel={t("common.back")}
-                onConfirm={() => zeroTax(invoice.id)}
-              >
-                {t("invoices.zeroTax")}
-              </ConfirmButton>
-            ) : null}
-            {invoice.status !== "void" && can("manage_finance") ? (
-              <ConfirmButton
-                icon="close"
-                variant="ghost"
-                title={t("invoices.voidConfirm")}
-                confirmLabel={t("invoices.invoiceVoid")}
-                cancelLabel={t("common.back")}
-                onConfirm={() => voidInvoice(invoice.id)}
-              >
-                {t("invoices.invoiceVoid")}
-              </ConfirmButton>
-            ) : null}
-            {can("delete_records") ? (
-              <ConfirmButton
-                icon="trash"
-                variant="ghost"
-                title={t("invoices.deleteConfirm")}
-                confirmLabel={t("invoices.invoiceDelete")}
-                cancelLabel={t("common.back")}
-                onConfirm={() => removeInvoice(invoice.id)}
-              >
-                {t("invoices.invoiceDelete")}
-              </ConfirmButton>
-            ) : null}
-          </div>
-        </div>
-
-        <div className="inv-sheet">
-          <div className="inv-head">
-            <div className="inv-brand">
-              <Logo size={38} />
-              <div>
-                <strong>NEXORA</strong>
-                <div className="small muted">NEXORA · شريكك التقني</div>
-              </div>
-            </div>
-            <div className="inv-meta">
-              <strong>{invoice.number}</strong>
-              {t("invoices.issueDate")}: {fmtDate(invoice.issue_date, locale)}
-              <br />
-              {t("invoices.dueDate")}: {fmtDate(invoice.due_date, locale)}
-            </div>
-          </div>
-
-          <div className="inv-parties">
-            <div>
-              <div className="inv-label">{t("invoices.from")}</div>
-              <div style={{ fontSize: 13, lineHeight: 1.7 }}>
-                <strong>NEXORA</strong>
-                <br />
-                {detail.settings.workspace_name}
-                <br />
-                Cairo, Egypt
-                <br />
-                {detail.settings.storefront_whatsapp}
-              </div>
-            </div>
-            <div>
-              <div className="inv-label">{t("invoices.billTo")}</div>
-              <div style={{ fontSize: 13, lineHeight: 1.7 }}>
-                {/* A deleted customer leaves these empty, and a lone "إلى" reads like
-                    a broken card. */}
-                <strong>{invoice.contact_name || "—"}</strong>
-                <br />
-                {invoice.company_name || ""}
-                <br />
-                {invoice.contact_email || ""}
-                <br />
-                {invoice.contact_phone || ""}
-              </div>
-            </div>
-          </div>
-
-          <table className="inv-table">
-            <thead>
-              <tr>
-                <th>{t("invoices.description")}</th>
-                <th className="num">{t("invoices.qty")}</th>
-                <th className="num">{t("invoices.price")}</th>
-                <th className="num">{t("common.amount")}</th>
-              </tr>
-            </thead>
-            <tbody>
-              {items.map((it: any) => (
-                <tr key={it.id}>
-                  <td>
-                    {locale === "ar" && it.description_ar ? it.description_ar : it.description}
-                    {it.product_id ? <span className="small muted"> · {t("invoices.fromStock")}</span> : null}
-                    {it.variant ? <span className="small muted"> · {it.variant}</span> : null}
-                  </td>
-                  <td className="num">{it.qty}</td>
-                  <td className="num">{money(it.unit_price, invoice.currency, locale)}</td>
-                  <td className="num">{money(it.qty * it.unit_price, invoice.currency, locale)}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-
-          <div className="inv-totals">
-            <div className="row">
-              <span className="muted">{t("common.subtotal")}</span>
-              <span>{money(totals.subtotal, invoice.currency, locale)}</span>
-            </div>
-            {Number(invoice.discount) > 0 ? (
-              <div className="row">
-                <span className="muted">{t("common.discount")}</span>
-                <span>-{money(invoice.discount, invoice.currency, locale)}</span>
-              </div>
-            ) : null}
-            {Number(totals.tax) > 0 ? (
-              <div className="row">
-                <span className="muted">
-                  {t("common.tax")} ({invoice.tax_rate}%)
-                </span>
-                <span>{money(totals.tax, invoice.currency, locale)}</span>
-              </div>
-            ) : null}
-            <div className="row grand">
-              <span>{t("common.total")}</span>
-              <span>{money(totals.total, invoice.currency, locale)}</span>
-            </div>
-            {Number(detail.paid || 0) > 0 ? (
-              <>
-                <div className="row">
-                  <span className="muted">{t("invoices.paidSoFar")}</span>
-                  <span>{money(detail.paid, invoice.currency, locale)}</span>
-                </div>
-                <div className="row">
-                  <span className="muted">{t("invoices.remaining")}</span>
-                  <span>{money(detail.due || 0, invoice.currency, locale)}</span>
-                </div>
-              </>
-            ) : null}
-          </div>
-
-          {invoice.notes ? (
-            <div style={{ marginTop: 26, borderTop: "1px solid var(--line)", paddingTop: 14 }}>
-              <div className="inv-label">{t("invoices.notes")}</div>
-              <p className="small muted">{invoice.notes}</p>
-            </div>
-          ) : null}
-        </div>
-
-        <div className="card" style={{ marginTop: 14 }}>
-          <h3 style={{ margin: "0 0 4px", fontSize: 15 }}>{t("invoices.payments")}</h3>
-          <div className="small muted" style={{ marginBottom: 12 }}>
-            {t("invoices.paidSoFar")}: {money(detail.paid || 0, invoice.currency, locale)} ·{" "}
-            {t("invoices.remaining")}: {money(detail.due || 0, invoice.currency, locale)}
-          </div>
-          {(detail.payments || []).length === 0 ? (
-            <div className="small muted">{t("invoices.noPayments")}</div>
-          ) : (
-            <div style={{ display: "grid", gap: 6, marginBottom: 12 }}>
-              {(detail.payments || []).map((p: any) => (
-                <div key={p.id} style={{ display: "flex", alignItems: "center", gap: 10, borderTop: "1px solid var(--line)", paddingTop: 6 }}>
-                  <span style={{ minWidth: 96 }}>{fmtDate(String(p.paid_at).slice(0, 10), locale)}</span>
-                  <span className="muted small" style={{ minWidth: 60 }}>
-                    {t(`invoices.payMethod${String(p.method || "cash").charAt(0).toUpperCase()}${String(p.method || "cash").slice(1)}`)}
-                  </span>
-                  <span className="muted small" style={{ flex: 1 }}>{p.note || ""}</span>
-                  <strong>{money(p.amount, invoice.currency, locale)}</strong>
-                  {can("manage_finance") && invoice.status !== "void" ? (
-                    <ConfirmButton
-                      icon="trash"
-                      variant="ghost"
-                      title={t("invoices.paymentDeleteConfirm")}
-                      confirmLabel={t("invoices.paymentDelete")}
-                      cancelLabel={t("common.back")}
-                      onConfirm={() => removePayment(p.id)}
-                    >
-                      {t("invoices.paymentDelete")}
-                    </ConfirmButton>
-                  ) : null}
-                </div>
-              ))}
-            </div>
-          )}
-          {invoice.status !== "void" && can("manage_finance") ? (
-            <div style={{ display: "grid", gridTemplateColumns: "150px 170px 130px 1fr auto", gap: 10, alignItems: "end" }}>
-              <Field label={t("invoices.paymentAmount")}>
-                <Input
-                  type="number"
-                  step="0.01"
-                  min="0"
-                  value={pay.amount}
-                  placeholder={detail.due ? String(detail.due) : ""}
-                  onChange={(e) => setPay({ ...pay, amount: e.target.value })}
-                />
-              </Field>
-              <Field label={t("invoices.paymentDate")}>
-                <Input type="date" value={pay.paid_at} onChange={(e) => setPay({ ...pay, paid_at: e.target.value })} />
-              </Field>
-              <Field label={t("invoices.paymentMethod")}>
-                <Select
-                  value={pay.method}
-                  onChange={(e) => setPay({ ...pay, method: e.target.value })}
-                  options={[
-                    { value: "cash", label: t("invoices.payMethodCash") },
-                    { value: "card", label: t("invoices.payMethodCard") },
-                    { value: "other", label: t("invoices.payMethodOther") },
-                  ]}
-                />
-              </Field>
-              <Field label={t("invoices.paymentNote")}>
-                <Input value={pay.note} onChange={(e) => setPay({ ...pay, note: e.target.value })} />
-              </Field>
-              <Button icon="check" variant="primary" loading={payBusy} onClick={addPayment}>
-                {t("invoices.addPayment")}
-              </Button>
-            </div>
-          ) : null}
-        </div>
-
-        <div className="card" style={{ marginTop: 14 }}>
-          <Attachments entityType="invoice" entityId={invoice.id} title={t("attachments.title")} hint={t("attachments.hint")} />
-        </div>
-      </>
-    );
-  }
-
-  const counts = data?.counts ?? {};
   const subtotal = (form.items as any[]).reduce((s, i) => s + Number(i.qty || 0) * Number(i.unit_price || 0), 0);
   const disc = discountFor(subtotal, form.discount_type, Number(form.discount_value || 0));
   // The discount is exactly what posTotals says it is, piastres included, and
@@ -690,110 +417,10 @@ export default function Invoices({ id, till = false }: { id?: string; till?: boo
   const tax = ((subtotal - discountAmount) * Number(form.tax_rate || 0)) / 100;
   const total = subtotal - discountAmount + tax;
 
-  const allRows: any[] = data?.rows ?? [];
-  const digits = (v: any) => String(v || "").replace(/[^0-9]/g, "");
-  const needle = q.trim().toLowerCase();
-  const needleDigits = digits(q);
-  const shownRows = !needle
-    ? allRows
-    : allRows.filter((inv: any) => {
-        const name = String(inv.contact_name || "").toLowerCase();
-        const company = String(inv.company_name || "").toLowerCase();
-        const number = String(inv.number || "").toLowerCase();
-        const phone = digits(inv.contact_phone);
-        // A phone typed with spaces, dashes or a country code still matches: only
-        // the digits are compared, and only when there are enough of them to mean
-        // a phone rather than a stray digit in a name.
-        return (
-          name.indexOf(needle) >= 0 ||
-          company.indexOf(needle) >= 0 ||
-          number.indexOf(needle) >= 0 ||
-          (needleDigits.length >= 3 && phone.indexOf(needleDigits) >= 0)
-        );
-      });
-
-  return (
+  // The same fields are the till page and, for anything that still opens in a
+  // sheet, the sheet's body. One definition, so they can never drift apart.
+  const formFields = (
     <>
-      <div className="page-head">
-        <div>
-          <h1 className="page-title">{t("invoices.title")}</h1>
-          <p className="page-sub">
-            {t("invoices.subtitle")} · {counts.paid ?? 0} {t("invoices.paid")} · {counts.sent ?? 0} {t("invoices.sent")}
-            {needle ? ` · ${shownRows.length} / ${allRows.length}` : ""}
-          </p>
-        </div>
-        <div className="page-actions">
-          <div style={{ width: 280 }}>
-            <Input
-              value={q}
-              placeholder={t("invoices.searchPlaceholder")}
-              onChange={(e) => setQ(e.target.value)}
-              aria-label={t("invoices.searchPlaceholder")}
-            />
-          </div>
-          <Button icon="download" onClick={() => api.download("/api/export/invoices.csv", "invoices.csv")}>
-            {t("common.exportCsv")}
-          </Button>
-
-        </div>
-      </div>
-
-      <div className="table-card">
-        {loading ? (
-          <Spinner label={t("common.loading")} />
-        ) : allRows.length === 0 ? (
-          <EmptyState icon="invoices" title={t("invoices.empty")} />
-        ) : shownRows.length === 0 ? (
-          <EmptyState icon="invoices" title={t("invoices.searchEmpty")} />
-        ) : (
-          <table className="table">
-            <thead>
-              <tr>
-                <th>{t("invoices.number")}</th>
-                <th>{t("invoices.customer")}</th>
-                <th>{t("invoices.issueDate")}</th>
-                <th>{t("invoices.dueDate")}</th>
-                <th>{t("invoices.status")}</th>
-                <th style={{ textAlign: "end" }}>{t("common.total")}</th>
-              </tr>
-            </thead>
-            <tbody>
-              {shownRows.map((inv: any) => (
-                <tr key={inv.id} onClick={() => navigate(`/invoices/${inv.id}`)}>
-                  <td className="cell-strong">{inv.number}</td>
-                  <td>
-                    <div className="cell-name">
-                      <strong>{inv.contact_name || "—"}</strong>
-                      <span>{inv.company_name || ""}</span>
-                    </div>
-                  </td>
-                  <td className="cell-muted">{fmtDate(inv.issue_date, locale, { day: "numeric", month: "short" })}</td>
-                  <td className="cell-muted">{fmtDate(inv.due_date, locale, { day: "numeric", month: "short" })}</td>
-                  <td>
-                    <Pill tone={STATUS_TONE[inv.status]}>{t(`invoices.${inv.status}`)}</Pill>
-                  </td>
-                  <td style={{ textAlign: "end", fontWeight: 600 }}>{money(inv.total, inv.currency, locale)}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        )}
-      </div>
-
-      <Modal
-        open={creating}
-        onClose={() => setCreating(false)}
-        title={t("invoices.newTitle")}
-        width={720}
-        footer={
-          <>
-            <Button onClick={() => setCreating(false)}>{t("common.cancel")}</Button>
-            <Button variant="primary" onClick={create}>
-              {locale === "ar" ? "طبع" : "Print"}
-            </Button>
-          </>
-        }
-      >
         <div className="form-grid">
           <Field label={locale === "ar" ? "ابحث عن العميل بالاسم أو التليفون" : "Find the customer by name or phone"}>
             <Input
@@ -838,10 +465,10 @@ export default function Invoices({ id, till = false }: { id?: string; till?: boo
             />
           </Field>
           <Field label={t("invoices.issueDate")}>
-            <Input type="date" value={form.issue_date} onChange={(e) => setForm({ ...form, issue_date: e.target.value })} />
+            <Input type="date" dir="ltr" value={form.issue_date} onChange={(e) => setForm({ ...form, issue_date: e.target.value })} />
           </Field>
           <Field label={t("invoices.dueDate")}>
-            <Input type="date" value={form.due_date} onChange={(e) => setForm({ ...form, due_date: e.target.value })} />
+            <Input type="date" dir="ltr" value={form.due_date} onChange={(e) => setForm({ ...form, due_date: e.target.value })} />
           </Field>
         </div>
 
@@ -1115,6 +742,442 @@ export default function Invoices({ id, till = false }: { id?: string; till?: boo
             <span>{money(total, form.currency, locale)}</span>
           </div>
         </div>
+    </>
+  );
+
+  if (id) {
+    if (!detail) return <Spinner label={t("common.loading")} />;
+    const { invoice, items, totals } = detail;
+    return (
+      <>
+        <div className="page-head">
+          <div>
+            <button className="btn btn-ghost btn-sm" onClick={() => navigate("/invoices")} style={{ marginBottom: 8 }}>
+              <Icon name="chevronLeft" size={14} /> {t("invoices.title")}
+            </button>
+            <h1 className="page-title">{invoice.number}</h1>
+            <p className="page-sub">
+              {invoice.contact_name} · {fmtDate(invoice.issue_date, locale)}
+            </p>
+          </div>
+          <div className="page-actions">
+            <Pill tone={STATUS_TONE[invoice.status]}>{t(`invoices.${invoice.status}`)}</Pill>
+            {invoice.status === "draft" && can("manage_finance") ? (
+              <Button icon="send" onClick={() => setStatus(invoice.id, "sent")}>
+                {t("invoices.markSent")}
+              </Button>
+            ) : null}
+            {invoice.status === "sent" && can("manage_finance") ? (
+              <Button icon="check" onClick={() => setStatus(invoice.id, "paid")}>
+                {t("invoices.markPaid")}
+              </Button>
+            ) : null}
+            <Button icon="download" loading={pdfBusy} onClick={() => exportPdf(detail)}>
+              {t("invoices.downloadPdf")}
+            </Button>
+            <Button icon="link" loading={shareBusy} onClick={() => shareLink(invoice.id)}>
+              {t("invoices.shareLink")}
+            </Button>
+            {invoice.public_token ? (
+              <Button icon="close" variant="ghost" onClick={() => revokeLink(invoice.id)}>
+                {t("invoices.revokeLink")}
+              </Button>
+            ) : null}
+            <Button icon="mail" loading={sendBusy} onClick={() => sendInvoice(invoice.id)}>
+              {t("invoices.sendEmail")}
+            </Button>
+            <Button icon="printer" onClick={() => print(invoice.id, "a4")}>
+              {t("invoices.printA4")}
+            </Button>
+            <Button icon="printer" variant="primary" onClick={() => print(invoice.id, "thermal")}>
+              {t("invoices.printThermal")}
+            </Button>
+            {directPrintSupported() ? (
+              <>
+                <Button icon="printer" loading={directBusy} onClick={() => printDirect(invoice.id)}>
+                  {t("invoices.printThermalUsb")}
+                </Button>
+                <Button icon="drawer" variant="ghost" loading={drawerBusy} onClick={kickDrawer}>
+                  {t("invoices.openDrawer")}
+                </Button>
+              </>
+            ) : null}
+            {/* An invoice created under the old 14% default keeps that rate until
+                someone says so. This is the one-action way to clear it. */}
+            {Number(invoice.tax_rate) > 0 && can("manage_finance") ? (
+              <ConfirmButton
+                icon="edit"
+                variant="ghost"
+                title={t("invoices.zeroTaxConfirm")}
+                confirmLabel={t("invoices.zeroTax")}
+                cancelLabel={t("common.back")}
+                onConfirm={() => zeroTax(invoice.id)}
+              >
+                {t("invoices.zeroTax")}
+              </ConfirmButton>
+            ) : null}
+            {invoice.status !== "void" && can("manage_finance") ? (
+              <ConfirmButton
+                icon="close"
+                variant="ghost"
+                title={t("invoices.voidConfirm")}
+                confirmLabel={t("invoices.invoiceVoid")}
+                cancelLabel={t("common.back")}
+                onConfirm={() => voidInvoice(invoice.id)}
+              >
+                {t("invoices.invoiceVoid")}
+              </ConfirmButton>
+            ) : null}
+            {can("delete_records") ? (
+              <ConfirmButton
+                icon="trash"
+                variant="ghost"
+                title={t("invoices.deleteConfirm")}
+                confirmLabel={t("invoices.invoiceDelete")}
+                cancelLabel={t("common.back")}
+                onConfirm={() => removeInvoice(invoice.id)}
+              >
+                {t("invoices.invoiceDelete")}
+              </ConfirmButton>
+            ) : null}
+          </div>
+        </div>
+
+        <div className="inv-sheet">
+          <div className="inv-head">
+            <div className="inv-brand">
+              <Logo size={38} />
+              <div>
+                <strong>NEXORA</strong>
+                <div className="small muted">NEXORA · شريكك التقني</div>
+              </div>
+            </div>
+            <div className="inv-meta">
+              <strong>{invoice.number}</strong>
+              {t("invoices.issueDate")}: {fmtDate(invoice.issue_date, locale)}
+              <br />
+              {t("invoices.dueDate")}: {fmtDate(invoice.due_date, locale)}
+            </div>
+          </div>
+
+          <div className="inv-parties">
+            <div>
+              <div className="inv-label">{t("invoices.from")}</div>
+              <div style={{ fontSize: 13, lineHeight: 1.7 }}>
+                <strong>NEXORA</strong>
+                <br />
+                {detail.settings.workspace_name}
+                <br />
+                Cairo, Egypt
+                <br />
+                {detail.settings.storefront_whatsapp}
+              </div>
+            </div>
+            <div>
+              <div className="inv-label">{t("invoices.billTo")}</div>
+              <div style={{ fontSize: 13, lineHeight: 1.7 }}>
+                {/* A deleted customer leaves these empty, and a lone "إلى" reads like
+                    a broken card. */}
+                <strong>{invoice.contact_name || "—"}</strong>
+                <br />
+                {invoice.company_name || ""}
+                <br />
+                {invoice.contact_email || ""}
+                <br />
+                {invoice.contact_phone || ""}
+              </div>
+            </div>
+          </div>
+
+          <table className="inv-table">
+            <thead>
+              <tr>
+                <th>{t("invoices.description")}</th>
+                <th className="num">{t("invoices.qty")}</th>
+                <th className="num">{t("invoices.price")}</th>
+                <th className="num">{t("common.amount")}</th>
+              </tr>
+            </thead>
+            <tbody>
+              {items.map((it: any) => (
+                <tr key={it.id}>
+                  <td>
+                    {locale === "ar" && it.description_ar ? it.description_ar : it.description}
+                    {it.product_id ? <span className="small muted"> · {t("invoices.fromStock")}</span> : null}
+                    {it.variant ? <span className="small muted"> · {it.variant}</span> : null}
+                  </td>
+                  <td className="num">{it.qty}</td>
+                  <td className="num">{money(it.unit_price, invoice.currency, locale)}</td>
+                  <td className="num">{money(it.qty * it.unit_price, invoice.currency, locale)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+
+          <div className="inv-totals">
+            <div className="row">
+              <span className="muted">{t("common.subtotal")}</span>
+              <span>{money(totals.subtotal, invoice.currency, locale)}</span>
+            </div>
+            {Number(invoice.discount) > 0 ? (
+              <div className="row">
+                <span className="muted">{t("common.discount")}</span>
+                <span>-{money(invoice.discount, invoice.currency, locale)}</span>
+              </div>
+            ) : null}
+            {Number(totals.tax) > 0 ? (
+              <div className="row">
+                <span className="muted">
+                  {t("common.tax")} ({invoice.tax_rate}%)
+                </span>
+                <span>{money(totals.tax, invoice.currency, locale)}</span>
+              </div>
+            ) : null}
+            <div className="row grand">
+              <span>{t("common.total")}</span>
+              <span>{money(totals.total, invoice.currency, locale)}</span>
+            </div>
+            {Number(detail.paid || 0) > 0 ? (
+              <>
+                <div className="row">
+                  <span className="muted">{t("invoices.paidSoFar")}</span>
+                  <span>{money(detail.paid, invoice.currency, locale)}</span>
+                </div>
+                <div className="row">
+                  <span className="muted">{t("invoices.remaining")}</span>
+                  <span>{money(detail.due || 0, invoice.currency, locale)}</span>
+                </div>
+              </>
+            ) : null}
+          </div>
+
+          {invoice.notes ? (
+            <div style={{ marginTop: 26, borderTop: "1px solid var(--line)", paddingTop: 14 }}>
+              <div className="inv-label">{t("invoices.notes")}</div>
+              <p className="small muted">{invoice.notes}</p>
+            </div>
+          ) : null}
+        </div>
+
+        <div className="card" style={{ marginTop: 14 }}>
+          <h3 style={{ margin: "0 0 4px", fontSize: 15 }}>{t("invoices.payments")}</h3>
+          <div className="small muted" style={{ marginBottom: 12 }}>
+            {t("invoices.paidSoFar")}: {money(detail.paid || 0, invoice.currency, locale)} ·{" "}
+            {t("invoices.remaining")}: {money(detail.due || 0, invoice.currency, locale)}
+          </div>
+          {(detail.payments || []).length === 0 ? (
+            <div className="small muted">{t("invoices.noPayments")}</div>
+          ) : (
+            <div style={{ display: "grid", gap: 6, marginBottom: 12 }}>
+              {(detail.payments || []).map((p: any) => (
+                <div key={p.id} style={{ display: "flex", alignItems: "center", gap: 10, borderTop: "1px solid var(--line)", paddingTop: 6 }}>
+                  <span style={{ minWidth: 96 }}>{fmtDate(String(p.paid_at).slice(0, 10), locale)}</span>
+                  <span className="muted small" style={{ minWidth: 60 }}>
+                    {t(`invoices.payMethod${String(p.method || "cash").charAt(0).toUpperCase()}${String(p.method || "cash").slice(1)}`)}
+                  </span>
+                  <span className="muted small" style={{ flex: 1 }}>{p.note || ""}</span>
+                  <strong>{money(p.amount, invoice.currency, locale)}</strong>
+                  {can("manage_finance") && invoice.status !== "void" ? (
+                    <ConfirmButton
+                      icon="trash"
+                      variant="ghost"
+                      title={t("invoices.paymentDeleteConfirm")}
+                      confirmLabel={t("invoices.paymentDelete")}
+                      cancelLabel={t("common.back")}
+                      onConfirm={() => removePayment(p.id)}
+                    >
+                      {t("invoices.paymentDelete")}
+                    </ConfirmButton>
+                  ) : null}
+                </div>
+              ))}
+            </div>
+          )}
+          {invoice.status !== "void" && can("manage_finance") ? (
+            <div style={{ display: "grid", gridTemplateColumns: "150px 170px 130px 1fr auto", gap: 10, alignItems: "end" }}>
+              <Field label={t("invoices.paymentAmount")}>
+                <Input
+                  type="number"
+                  step="0.01"
+                  min="0"
+                  value={pay.amount}
+                  placeholder={detail.due ? String(detail.due) : ""}
+                  onChange={(e) => setPay({ ...pay, amount: e.target.value })}
+                />
+              </Field>
+              <Field label={t("invoices.paymentDate")}>
+                <Input type="date" dir="ltr" value={pay.paid_at} onChange={(e) => setPay({ ...pay, paid_at: e.target.value })} />
+              </Field>
+              <Field label={t("invoices.paymentMethod")}>
+                <Select
+                  value={pay.method}
+                  onChange={(e) => setPay({ ...pay, method: e.target.value })}
+                  options={[
+                    { value: "cash", label: t("invoices.payMethodCash") },
+                    { value: "card", label: t("invoices.payMethodCard") },
+                    { value: "other", label: t("invoices.payMethodOther") },
+                  ]}
+                />
+              </Field>
+              <Field label={t("invoices.paymentNote")}>
+                <Input value={pay.note} onChange={(e) => setPay({ ...pay, note: e.target.value })} />
+              </Field>
+              <Button icon="check" variant="primary" loading={payBusy} onClick={addPayment}>
+                {t("invoices.addPayment")}
+              </Button>
+            </div>
+          ) : null}
+        </div>
+
+        <div className="card" style={{ marginTop: 14 }}>
+          <Attachments entityType="invoice" entityId={invoice.id} title={t("attachments.title")} hint={t("attachments.hint")} />
+        </div>
+      </>
+    );
+  }
+
+  // The till used to open as a sheet with an X in the corner. On a phone that is
+  // the wrong shape for the screen he works in all day: it is a page now, with
+  // the same header as every other screen, a back arrow to the archive, and the
+  // two actions pinned where a thumb can reach them.
+  if (till) {
+    return (
+      <>
+        <div className="page-head">
+          <div>
+            <button className="btn btn-ghost btn-sm" onClick={() => navigate("/invoices")} style={{ marginBottom: 8 }}>
+              <Icon name="chevronLeft" size={14} /> {t("invoices.title")}
+            </button>
+            <h1 className="page-title">{t("invoices.newTitle")}</h1>
+            <p className="page-sub">{t("invoices.tillSub")}</p>
+          </div>
+        </div>
+        <div className="card" style={{ paddingBottom: 18 }}>{formFields}</div>
+        <div className="till-bar">
+          <div className="till-bar-total">
+            <span>{t("common.total")}</span>
+            <strong>{money(total, form.currency, locale)}</strong>
+          </div>
+          <div className="till-bar-actions">
+            <Button variant="ghost" onClick={resetForm}>
+              {t("common.clear")}
+            </Button>
+            <Button icon="printer" variant="primary" onClick={create}>
+              {locale === "ar" ? "طبع" : "Print"}
+            </Button>
+          </div>
+        </div>
+      </>
+    );
+  }
+
+  const counts = data?.counts ?? {};
+
+  const allRows: any[] = data?.rows ?? [];
+  const digits = (v: any) => String(v || "").replace(/[^0-9]/g, "");
+  const needle = q.trim().toLowerCase();
+  const needleDigits = digits(q);
+  const shownRows = !needle
+    ? allRows
+    : allRows.filter((inv: any) => {
+        const name = String(inv.contact_name || "").toLowerCase();
+        const company = String(inv.company_name || "").toLowerCase();
+        const number = String(inv.number || "").toLowerCase();
+        const phone = digits(inv.contact_phone);
+        // A phone typed with spaces, dashes or a country code still matches: only
+        // the digits are compared, and only when there are enough of them to mean
+        // a phone rather than a stray digit in a name.
+        return (
+          name.indexOf(needle) >= 0 ||
+          company.indexOf(needle) >= 0 ||
+          number.indexOf(needle) >= 0 ||
+          (needleDigits.length >= 3 && phone.indexOf(needleDigits) >= 0)
+        );
+      });
+
+  return (
+    <>
+      <div className="page-head">
+        <div>
+          <h1 className="page-title">{t("invoices.title")}</h1>
+          <p className="page-sub">
+            {t("invoices.subtitle")} · {counts.paid ?? 0} {t("invoices.paid")} · {counts.sent ?? 0} {t("invoices.sent")}
+            {needle ? ` · ${shownRows.length} / ${allRows.length}` : ""}
+          </p>
+        </div>
+        <div className="page-actions">
+          <div style={{ width: 280 }}>
+            <Input
+              value={q}
+              placeholder={t("invoices.searchPlaceholder")}
+              onChange={(e) => setQ(e.target.value)}
+              aria-label={t("invoices.searchPlaceholder")}
+            />
+          </div>
+          <Button icon="download" onClick={() => api.download("/api/export/invoices.csv", "invoices.csv")}>
+            {t("common.exportCsv")}
+          </Button>
+
+        </div>
+      </div>
+
+      <div className="table-card">
+        {loading ? (
+          <Spinner label={t("common.loading")} />
+        ) : allRows.length === 0 ? (
+          <EmptyState icon="invoices" title={t("invoices.empty")} />
+        ) : shownRows.length === 0 ? (
+          <EmptyState icon="invoices" title={t("invoices.searchEmpty")} />
+        ) : (
+          <table className="table">
+            <thead>
+              <tr>
+                <th>{t("invoices.number")}</th>
+                <th>{t("invoices.customer")}</th>
+                <th>{t("invoices.issueDate")}</th>
+                <th>{t("invoices.dueDate")}</th>
+                <th>{t("invoices.status")}</th>
+                <th style={{ textAlign: "end" }}>{t("common.total")}</th>
+              </tr>
+            </thead>
+            <tbody>
+              {shownRows.map((inv: any) => (
+                <tr key={inv.id} onClick={() => navigate(`/invoices/${inv.id}`)}>
+                  <td className="cell-strong">{inv.number}</td>
+                  <td>
+                    <div className="cell-name">
+                      <strong>{inv.contact_name || "—"}</strong>
+                      <span>{inv.company_name || ""}</span>
+                    </div>
+                  </td>
+                  <td className="cell-muted">{fmtDate(inv.issue_date, locale, { day: "numeric", month: "short" })}</td>
+                  <td className="cell-muted">{fmtDate(inv.due_date, locale, { day: "numeric", month: "short" })}</td>
+                  <td>
+                    <Pill tone={STATUS_TONE[inv.status]}>{t(`invoices.${inv.status}`)}</Pill>
+                  </td>
+                  <td style={{ textAlign: "end", fontWeight: 600 }}>{money(inv.total, inv.currency, locale)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        )}
+      </div>
+
+      <Modal
+        open={creating}
+        onClose={() => setCreating(false)}
+        title={t("invoices.newTitle")}
+        width={720}
+        footer={
+          <>
+            <Button onClick={() => setCreating(false)}>{t("common.cancel")}</Button>
+            <Button variant="primary" onClick={create}>
+              {locale === "ar" ? "طبع" : "Print"}
+            </Button>
+          </>
+        }
+      >
+        {formFields}
       </Modal>
     </>
   );

@@ -1073,3 +1073,42 @@ html[dir="rtl"] .table tbody tr:hover { box-shadow: inset -2px 0 0 var(--purple)
   .btn, .card, .table tbody tr, .nav-item, input, select, textarea { transition: none !important; }
   .btn:hover, .btn:active { transform: none; }
 }
+
+/* ── الكاشير as a page ───────────────────────────────────────────────────────
+   The two actions a sale needs live in a bar that stays under the thumb while
+   the lines are typed, on a phone and on a desktop alike. */
+.till-bar {
+  position: sticky;
+  bottom: 0;
+  z-index: 30;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  margin: 14px -18px -22px;
+  padding: 12px 18px calc(12px + env(safe-area-inset-bottom, 0px));
+  background: rgba(255, 255, 255, 0.92);
+  backdrop-filter: blur(10px);
+  border-top: 1px solid var(--line);
+  box-shadow: 0 -12px 30px -22px rgba(21, 18, 32, 0.5);
+}
+.till-bar-total { display: flex; flex-direction: column; line-height: 1.15; }
+.till-bar-total span { font-size: 11.5px; color: var(--muted); }
+.till-bar-total strong { font-size: 21px; font-variant-numeric: tabular-nums; letter-spacing: -0.01em; }
+.till-bar-actions { display: flex; gap: 8px; }
+
+@media (max-width: 760px) {
+  .till-bar { margin: 12px -14px -22px; padding: 10px 14px calc(10px + env(safe-area-inset-bottom, 0px)); }
+  .till-bar-actions { flex: 1; }
+  .till-bar-actions .btn { flex: 1; }
+  .till-bar-total strong { font-size: 18px; }
+}
+
+/* A flex child defaults to its min-content width, which is how a 720 wide sheet
+   ended up wider than a 390 phone and lost its right edge. */
+.modal { min-width: 0; }
+.modal-body { overflow-x: hidden; }
+@media (max-width: 760px) {
+  .modal { max-width: calc(100vw - 24px) !important; }
+  .modal-overlay { padding: 4vh 12px 24px; }
+}
