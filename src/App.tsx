@@ -12,6 +12,8 @@ const Tasks = lazy(() => import("./pages/Tasks"));
 const CalendarPage = lazy(() => import("./pages/Calendar"));
 const Invoices = lazy(() => import("./pages/Invoices"));
 const InvoicePrint = lazy(() => import("./pages/InvoicePrint"));
+const DrawerPage = lazy(() => import("./pages/DrawerPage"));
+const Purchases = lazy(() => import("./pages/Purchases"));
 const LabelPrint = lazy(() => import("./pages/LabelPrint"));
 const Orders = lazy(() => import("./pages/Orders"));
 const Products = lazy(() => import("./pages/Products"));
@@ -63,6 +65,8 @@ const NAV: { key: string; path: string; icon: string }[] = [
   { key: "calendar", path: "/calendar", icon: "calendar" },
   { key: "pos", path: "/pos", icon: "store" },
   { key: "invoices", path: "/invoices", icon: "invoices" },
+  { key: "purchases", path: "/purchases", icon: "orders" },
+  { key: "drawer", path: "/drawer", icon: "drawer" },
   { key: "orders", path: "/orders", icon: "orders" },
   { key: "products", path: "/products", icon: "store" },
   { key: "staff", path: "/staff", icon: "staff" },
@@ -447,7 +451,12 @@ function Shell({
 
         <main className="page">
           <Suspense fallback={<div style={{ padding: 40 }}><Spinner label={t("common.loading")} /></div>}>
-            <Routes path={path} navigate={navigate} boot={boot} can={can} />
+            {/* Keyed on the route so every screen arrives with the same short
+                lift-and-settle. It is the only motion in the app that plays
+                without being asked, so it stays quick and quiet. */}
+            <div className="page-enter" key={path.split("?")[0]}>
+              <Routes path={path} navigate={navigate} boot={boot} can={can} />
+            </div>
           </Suspense>
         </main>
       </div>
@@ -489,6 +498,10 @@ function Routes({ path, navigate, boot, can }: { path: string; navigate: (p: str
       return <Invoices key="till" till />;
     case "invoices":
       return <Invoices key="archive" id={parts[1]} />;
+    case "purchases":
+      return <Purchases />;
+    case "drawer":
+      return <DrawerPage />;
     case "orders":
       return <Orders />;
     case "products":

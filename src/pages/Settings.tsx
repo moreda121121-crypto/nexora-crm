@@ -8,6 +8,20 @@ import Security from "../Security";
 export default function Settings() {
   const { t, locale, setLocale, boot, can, refresh, navigate } = useApp();
   const toast = useToast();
+  const [me, setMe] = useState<any>({ name: boot?.me?.name || "", email: boot?.me?.email || "", phone: boot?.me?.phone || "" });
+  const [meSaving, setMeSaving] = useState(false);
+  const saveMe = async () => {
+    setMeSaving(true);
+    try {
+      await api.patch("/api/profile", { name: me.name, email: me.email, phone: me.phone });
+      await refresh();
+      toast.push(t("settings.saved"), "ok");
+    } catch (e: any) {
+      toast.push(e.code === "email_taken" ? t("staff.emailTaken") : t("error.generic"), "error");
+    } finally {
+      setMeSaving(false);
+    }
+  };
   const [settings, setSettings] = useState<any>(null);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
@@ -215,6 +229,34 @@ export default function Settings() {
           ) : (
             <Pill tone="warn">{t("settings.adminOnly")}</Pill>
           )}
+        </div>
+      </div>
+
+      {/* His own login, not the workspace's. The address here is the account
+          that can delete an invoice, so he can change it without a rebuild. */}
+      <div className="card" style={{ marginBottom: 14 }}>
+        <div className="card-head">
+          <div>
+            <div className="card-title">{t("settings.myAccount")}</div>
+            <div className="card-sub">{t("settings.myAccountHint")}</div>
+          </div>
+          <Icon name="users" size={16} />
+        </div>
+        <div className="form-grid">
+          <Field label={t("common.name")}>
+            <Input value={me.name || ""} onChange={(e) => setMe({ ...me, name: e.target.value })} />
+          </Field>
+          <Field label={t("common.email")}>
+            <Input type="email" dir="ltr" value={me.email || ""} onChange={(e) => setMe({ ...me, email: e.target.value })} />
+          </Field>
+          <Field label={t("common.phone")}>
+            <Input dir="ltr" value={me.phone || ""} onChange={(e) => setMe({ ...me, phone: e.target.value })} />
+          </Field>
+        </div>
+        <div style={{ display: "flex", justifyContent: "flex-end", marginTop: 10 }}>
+          <Button icon="check" loading={meSaving} onClick={saveMe}>
+            {t("common.save")}
+          </Button>
         </div>
       </div>
 

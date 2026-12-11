@@ -5,6 +5,7 @@ import { routes2 } from "./api2";
 import { routes3 } from "./api3";
 import { routes4 } from "./api4";
 import { routes5 } from "./api5";
+import { routes6 } from "./api6";
 import { runMaintenance } from "./maintenance";
 import { audit } from "./integrations";
 import { CSRF_HEADER, clientIp, readCookie, verifyMetaSignature } from "./security";
@@ -46,7 +47,7 @@ function match(pattern: string, pathname: string): Record<string, string> | null
 
 async function handleApi(req: Request, env: Env): Promise<Response> {
   const url = new URL(req.url);
-  const table = [...routes, ...routes2, ...routes3, ...routes4, ...routes5];
+  const table = [...routes, ...routes2, ...routes3, ...routes4, ...routes5, ...routes6];
   let rawBody = "";
   if (req.method !== "GET" && req.method !== "DELETE") {
     rawBody = await req.clone().text();
