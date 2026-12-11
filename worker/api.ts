@@ -100,14 +100,22 @@ export function cookiePath(env: any): string {
   return place.startsWith("place:") ? `/p/${place.slice(6)}` : "/";
 }
 
-export function sessionCookie(token: string, maxAge = 60 * 60 * 24 * 30, path = "/"): string {
-  return `${SESSION_COOKIE}=${encodeURIComponent(token)}; Path=${path}; HttpOnly; Secure; SameSite=Lax; Max-Age=${maxAge}`;
+// The name carries the place as well as the path. With one shared name, the
+// browser sent the original workspace's cookie with a login on a place, and the
+// login retired it — signing into a shop silently signed you out of the other.
+export function sessionName(env: any): string {
+  const place = String(env?.PLACE || "");
+  return place.startsWith("place:") ? `${SESSION_COOKIE}_p_${place.slice(6)}` : SESSION_COOKIE;
 }
-export const clearCookie = () =>
-  `${SESSION_COOKIE}=; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=0`;
+
+export function sessionCookie(token: string, maxAge = 60 * 60 * 24 * 30, path = "/", name = SESSION_COOKIE): string {
+  return `${name}=${encodeURIComponent(token)}; Path=${path}; HttpOnly; Secure; SameSite=Lax; Max-Age=${maxAge}`;
+}
+export const clearCookie = (env?: any) =>
+  `${env ? sessionName(env) : SESSION_COOKIE}=; Path=${env ? cookiePath(env) : "/"}; HttpOnly; Secure; SameSite=Lax; Max-Age=0`;
 
 export async function currentUser(env: Env, req: Request): Promise<any | null> {
-  const token = readCookie(req, SESSION_COOKIE);
+  const token = readCookie(req, sessionName(env));
   if (!token) return null;
   const row = await one(
     env,
@@ -288,7 +296,7 @@ export const routes: Route[] = [
       await exec(env, "INSERT INTO sessions (token,user_id,created_at,expires_at) VALUES (?,?,?,?)", [
         token, id, nowIso(), new Date(Date.now() + 30 * 864e5).toISOString(),
       ]);
-      return json({ ok: true }, 200, { "set-cookie": sessionCookie(token, undefined, cookiePath(env)) });
+      return json({ ok: true }, 200, { "set-cookie": sessionCookie(token, undefined, cookiePath(env), sessionName(env)) });
     },
   },
   {
@@ -362,7 +370,7 @@ export const routes: Route[] = [
       await run(env, statements);
       const csrf = readCsrfCookie(req, CSRF_COOKIE) || randomToken(24);
       return json({ ok: true }, 200, {
-        "set-cookie": `${sessionCookie(token, undefined, cookiePath(env)).split(", ").join(", ")}, ${csrfCookie(csrf)}`,
+        "set-cookie": `${sessionCookie(token, undefined, cookiePath(env), sessionName(env)).split(", ").join(", ")}, ${csrfCookie(csrf)}`,
       });
     },
   },
@@ -370,9 +378,9 @@ export const routes: Route[] = [
     method: "POST",
     path: "/api/auth/logout",
     handler: async ({ env, req }) => {
-      const token = readCookie(req, SESSION_COOKIE);
+      const token = readCookie(req, sessionName(env));
       if (token) await exec(env, "DELETE FROM sessions WHERE token = ?", [token]);
-      return json({ ok: true }, 200, { "set-cookie": clearCookie() });
+      return json({ ok: true }, 200, { "set-cookie": clearCookie(env) });
     },
   },
   {
@@ -397,7 +405,7 @@ export const routes: Route[] = [
       // payload itself. /api/auth/state + /api/bootstrap used to cost two cold
       // wakes and seven statements; this costs one wake and seven statements
       // batched into a single RPC.
-      const token = readCookie(req, SESSION_COOKIE);
+      const token = readCookie(req, sessionName(env));
       const results = await run(
         env,
         [

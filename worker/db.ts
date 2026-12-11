@@ -933,6 +933,35 @@ export const MIGRATIONS: Migration[] = [
   },
 ];
 
+
+// A database built from the base schema starts one step behind the app: the
+// migrations carry every column added since, and some of them also move data
+// around in a shape the base schema no longer has. Only the column additions are
+// safe to replay, so that is exactly what a fresh database gets.
+function addMissingColumns(sql: SqlStorage) {
+  // Replayed in migration order, statement by statement, keeping only the ones
+  // that build structure: tables, indexes, and added columns. Anything that moves
+  // data, drops a table or renames one is skipped, because the base schema is
+  // newer than some migrations and their data steps assume a shape it no longer
+  // has. Order matters inside a migration (a column is added before the index
+  // that names it), so statements are never reordered.
+  const keep = (statement: string) =>
+    /^\s*CREATE (TABLE|INDEX|UNIQUE INDEX)\b/i.test(statement) || /^\s*ALTER TABLE .+ ADD COLUMN /i.test(statement);
+  for (const migration of [...MIGRATIONS].sort((a, b) => a.version - b.version)) {
+    for (const statement of migration.statements) {
+      if (!keep(statement)) continue;
+      try {
+        sql.exec(statement);
+      } catch (err) {
+        const message = err instanceof Error ? err.message : String(err);
+        // Already there: the base schema carries it, which is the point.
+        if (/already exists|duplicate column name/i.test(message)) continue;
+        throw err;
+      }
+    }
+  }
+}
+
 export class Database {
   ctx: DurableObjectState;
 
@@ -953,12 +982,28 @@ export class Database {
       )`);
       const hasUsers = q("SELECT name FROM sqlite_master WHERE type='table' AND name='users'").length > 0;
       if (!hasUsers) {
+        // A brand-new database — a new place, or a workspace being set up — starts
+        // from the base schema and then runs the same migration chain as everyone
+        // else. It used to be stamped with the latest version and skip the chain,
+        // which left a fresh database without every column the app writes: the
+        // first invoice in a new place failed on a missing payment_method. A
+        // statement whose column already exists is skipped, so the base schema can
+        // carry a column that a later migration also adds.
         for (const statement of SCHEMA_V2) sql.exec(statement);
+        addMissingColumns(sql);
+        // Without this row every permission check answers "no": the map is read
+        // from settings, not compiled in, so a workspace built from nothing would
+        // sign its own admin in and then refuse them everything.
+        sql.exec(
+          "INSERT OR IGNORE INTO settings (key, value) VALUES ('role_permissions', ?)",
+          JSON.stringify(DEFAULT_ROLE_PERMISSIONS)
+        );
         sql.exec(
           "INSERT OR IGNORE INTO schema_migrations (version, name, applied_at) VALUES (?,?,?)",
           LATEST_VERSION, "initial_schema", new Date().toISOString()
         );
-      } else {
+      }
+      {
         const applied = new Set(q("SELECT version FROM schema_migrations").map((r) => Number(r.version)));
         if (applied.size === 0) {
           sql.exec(
@@ -967,12 +1012,26 @@ export class Database {
           );
           applied.add(1);
         }
-        for (const migration of MIGRATIONS) {
+        // Applied oldest first. The list is written newest-first for reading, so a
+        // database built from scratch used to run v18 before v11 had created the
+        // table v17 rebuilds. An existing database has every version recorded, so
+        // the order changes nothing for it.
+        for (const migration of [...MIGRATIONS].sort((a, b) => a.version - b.version)) {
           if (applied.has(migration.version)) continue;
           q("PRAGMA foreign_keys = OFF");
           try {
             ctx.storage.transactionSync(() => {
-              for (const statement of migration.statements) sql.exec(statement);
+              for (const statement of migration.statements) {
+                try {
+                  sql.exec(statement);
+                } catch (err) {
+                  const message = err instanceof Error ? err.message : String(err);
+                  // The base schema already carries this column: the migration is a
+                  // no-op here, not a failure.
+                  if (/duplicate column name/i.test(message)) continue;
+                  throw err;
+                }
+              }
             });
             sql.exec(
               "INSERT INTO schema_migrations (version, name, applied_at) VALUES (?,?,?)",
@@ -1069,13 +1128,39 @@ export class Database {
       this.migrationsReady = true;
       return;
     }
+    // A database whose storage was emptied (a place being deleted, then opened
+    // again) has no tables at all: the base schema is created here too, so this
+    // path can build a workspace from nothing, not only patch an existing one.
+    const hasUsers = q("SELECT name FROM sqlite_master WHERE type='table' AND name='users'").length > 0;
+    if (!hasUsers) {
+      for (const statement of SCHEMA_V2) sql.exec(statement);
+      addMissingColumns(sql);
+      sql.exec(
+        "INSERT OR IGNORE INTO settings (key, value) VALUES ('role_permissions', ?)",
+        JSON.stringify(DEFAULT_ROLE_PERMISSIONS)
+      );
+      sql.exec(
+        "INSERT OR IGNORE INTO schema_migrations (version, name, applied_at) VALUES (?,?,?)",
+        LATEST_VERSION, "initial_schema", new Date().toISOString()
+      );
+      this.migrationsReady = true;
+      return;
+    }
     const applied = new Set(q("SELECT version FROM schema_migrations").map((r) => Number(r.version)));
-    for (const migration of MIGRATIONS) {
+    for (const migration of [...MIGRATIONS].sort((a, b) => a.version - b.version)) {
       if (applied.has(migration.version)) continue;
       try { q("PRAGMA foreign_keys = OFF"); } catch { /* ignore */ }
       try {
         this.ctx.storage.transactionSync(() => {
-          for (const statement of migration.statements) sql.exec(statement);
+          for (const statement of migration.statements) {
+            try {
+              sql.exec(statement);
+            } catch (err) {
+              const message = err instanceof Error ? err.message : String(err);
+              if (/duplicate column name/i.test(message)) continue;
+              throw err;
+            }
+          }
         });
         sql.exec(
           "INSERT INTO schema_migrations (version, name, applied_at) VALUES (?,?,?)",
@@ -1105,6 +1190,10 @@ export class Database {
     }
     if (body.wipe) {
       await this.ctx.storage.deleteAll();
+      // The object stays alive after its storage is gone, and it would otherwise
+      // keep the "already migrated" flag and serve an empty database. Clearing it
+      // means the next request rebuilds the schema from scratch.
+      this.migrationsReady = false;
       return Response.json({ results: [] });
     }
     const statements = body.statements ?? [];

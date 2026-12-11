@@ -2,13 +2,14 @@
 // active-session list with "sign out everywhere".
 import type { Env } from "./db";
 import {
-  all, exec, fail, hashPassword, json, nowIso, one, requireUser, run, sessionCookie,
+  all, cookiePath, exec, fail, hashPassword, json, nowIso, one, requireUser, run, sessionCookie,
   verifyPassword, type Ctx, type Route,
 } from "./api";
 import { clearRateLimit, clientIp, randomToken, rateLimit, readCookie } from "./security";
 import { audit } from "./integrations";
 import { newRecoveryCodes, newTotpSecret, otpauthUrl, verifyTotp } from "./totp";
 
+import { sessionName } from "./api";
 const SESSION_COOKIE = "nexora_session";
 
 async function tokenId(token: string): Promise<string> {
@@ -71,8 +72,8 @@ export const routes4: Route[] = [
         await exec(env, "UPDATE users SET recovery_codes = ? WHERE id = ?", [JSON.stringify(remaining), user.id]);
       }
       await clearRateLimit(env, `2fa:${ip}:${ticket.slice(0, 12)}`);
-      const token = await finishLogin(env, user, req, readCookie(req, SESSION_COOKIE));
-      return json({ ok: true, recovery_used: !!remaining }, 200, { "set-cookie": sessionCookie(token) });
+      const token = await finishLogin(env, user, req, readCookie(req, sessionName(env)));
+      return json({ ok: true, recovery_used: !!remaining }, 200, { "set-cookie": sessionCookie(token, undefined, cookiePath(env), sessionName(env)) });
     },
   },
   {
@@ -138,7 +139,7 @@ export const routes4: Route[] = [
     path: "/api/sessions",
     handler: async ({ env, user, req }) => {
       requireUser({ env, user } as Ctx);
-      const current = readCookie(req, SESSION_COOKIE) || "";
+      const current = readCookie(req, sessionName(env)) || "";
       const rows = await all<any>(
         env,
         "SELECT token, created_at, last_seen_at, expires_at, user_agent, ip FROM sessions WHERE user_id = ? AND expires_at > ? ORDER BY COALESCE(last_seen_at, created_at) DESC",
@@ -164,7 +165,7 @@ export const routes4: Route[] = [
     path: "/api/sessions/revoke",
     handler: async ({ env, user, body, req }) => {
       requireUser({ env, user } as Ctx);
-      const current = readCookie(req, SESSION_COOKIE) || "";
+      const current = readCookie(req, sessionName(env)) || "";
       if (body?.all) {
         await exec(env, "DELETE FROM sessions WHERE user_id = ? AND token != ?", [user.id, current]);
         await audit(env, user.id, "security.sign_out_everywhere", "user", user.id, "all other sessions revoked");
