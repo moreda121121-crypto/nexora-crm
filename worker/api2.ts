@@ -8,6 +8,14 @@ import {
 import { audit, notify } from "./integrations";
 import { drawerMoveStmt, ensureDrawer, payMethod } from "./api6";
 
+// Three levels only. Anything older maps onto the nearest one.
+const roleOf = (v: any) => {
+  const r = String(v || "sales");
+  if (r === "admin") return "admin";
+  if (r === "owner" || r === "manager") return "owner";
+  return "sales";
+};
+
 const log = (env: Env, actorId: string | null, kind: string, subject: string, type = "", id = "") =>
   exec(env, "INSERT INTO activity (id,actor_id,kind,subject,entity_type,entity_id,created_at) VALUES (?,?,?,?,?,?,?)", [
     uid("act"), actorId, kind, subject, type, id, nowIso(),
@@ -708,9 +716,22 @@ export const routes2: Route[] = [
     handler: async ({ env, user, body }) => {
       requireUser({ env, user } as Ctx);
       if (!(await can(env, user, "manage_staff"))) return fail("forbidden", 403);
-      const email = String(body?.email || "").trim().toLowerCase();
       const name = String(body?.name || "").trim();
-      if (!name || !email.includes("@")) return fail("invalid_input");
+      // Four fields and nothing else: a name, a phone, a level and a password.
+      // The phone is the login, so it is the identifier that has to be unique.
+      const digits = String(body?.phone || "").replace(/[^0-9]/g, "");
+      let email = String(body?.email || "").trim().toLowerCase();
+      if (!name) return fail("invalid_input");
+      if (!email && digits.length < 9) return fail("phone_invalid", 422);
+      if (digits && (digits.length < 9 || digits.length > 15)) return fail("phone_invalid", 422);
+      if (digits) {
+        const samePhone = await one<any>(env, "SELECT id FROM users WHERE replace(replace(replace(phone,' ',''),'-',''),'+','') = ?", [digits]);
+        if (samePhone) return fail("phone_taken", 409);
+        // No address given: the row still needs one internally, and this one is
+        // unreachable from outside, so the phone stays the only way in.
+        if (!email) email = `${digits}@phone.local`;
+      }
+      if (!email.includes("@")) return fail("invalid_input");
       const existing = await one<any>(env, "SELECT id FROM users WHERE lower(email) = ?", [email]);
       if (existing) return fail("email_taken", 409);
       const password = String(body?.password || "") || `Nexora-${Math.random().toString(36).slice(2, 8)}${Math.floor(Math.random() * 90 + 10)}`;
@@ -719,9 +740,9 @@ export const routes2: Route[] = [
       const id = uid("usr");
       await exec(env, `INSERT INTO users (id,name,name_ar,email,password_hash,role,title,title_ar,team_id,manager_id,quota_monthly,status,phone,hue,created_at,is_demo)
         VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,0)`, [
-        id, name, body?.name_ar || "", email, await hashPassword(password), body?.role || "agent",
+        id, name, body?.name_ar || "", email, await hashPassword(password), roleOf(body?.role),
         body?.title || "", body?.title_ar || "", body?.team_id || null, body?.manager_id || null,
-        Number(body?.quota_monthly ?? 0), "active", body?.phone || "", Math.floor(Math.random() * 60) + 230, nowIso(),
+        Number(body?.quota_monthly ?? 0), "active", digits || body?.phone || "", Math.floor(Math.random() * 60) + 230, nowIso(),
       ]);
       await log(env, user.id, "staff", `added ${name} as ${body?.role || "agent"}`, "user", id);
       return json({ id, password });
@@ -750,6 +771,16 @@ export const routes2: Route[] = [
         if (clash) return fail("email_taken", 409);
         fields.push("email = ?");
         values.push(email);
+      }
+      if (body?.phone !== undefined) {
+        const digits = String(body.phone || "").replace(/[^0-9]/g, "");
+        if (digits && (digits.length < 9 || digits.length > 15)) return fail("phone_invalid", 422);
+        if (digits) {
+          const samePhone = await one<any>(env, "SELECT id FROM users WHERE replace(replace(replace(phone,' ',''),'-',''),'+','') = ? AND id <> ?", [digits, params.id]);
+          if (samePhone) return fail("phone_taken", 409);
+        }
+        fields.push("phone = ?");
+        values.push(digits);
       }
       if (body?.password) {
         if (String(body.password).length < 8) return fail("password_too_short");

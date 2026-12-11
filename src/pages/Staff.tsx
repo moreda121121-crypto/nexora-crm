@@ -349,55 +349,38 @@ export default function Staff() {
           </>
         }
       >
+        {/* Four fields and nothing else: الاسم، رقم التليفون، الدور، كلمة المرور.
+            No team, no branch, no title, no email, no monthly quota. */}
         <div className="form-grid">
           <Field label={t("common.name")}>
             <Input value={form.name || ""} onChange={(e) => setForm({ ...form, name: e.target.value })} autoFocus />
           </Field>
-          <Field label={t("common.email")}>
-            {/* The address is the login. It stays editable so the owner can put
-                his real address on his own account, and the server refuses one
-                that already belongs to somebody else. */}
-            <Input type="email" value={form.email || ""} onChange={(e) => setForm({ ...form, email: e.target.value })} />
-          </Field>
-          <Field label={t("contacts.jobTitle")}>
-            <Input value={form.title || ""} onChange={(e) => setForm({ ...form, title: e.target.value })} />
+          <Field label={t("users.phone")} hint={t("users.phoneHint")}>
+            <Input
+              dir="ltr"
+              inputMode="tel"
+              value={form.phone || ""}
+              onChange={(e) => setForm({ ...form, phone: e.target.value })}
+            />
           </Field>
           <Field label={t("common.role")}>
             <Select
-              value={form.role || "agent"}
+              value={form.role || "sales"}
               onChange={(e) => setForm({ ...form, role: e.target.value })}
-              options={["admin", "manager", "agent", "viewer"].map((r) => ({ value: r, label: t(`staff.${r}`) }))}
-            />
-          </Field>
-          <Field label={t("staff.team")}>
-            <Select
-              value={form.team_id || ""}
-              onChange={(e) => setForm({ ...form, team_id: e.target.value })}
-              options={[{ value: "", label: t("common.none") }, ...teams.map((tm: any) => ({ value: tm.id, label: tm.name }))]}
-            />
-          </Field>
-          <Field label={t("staff.reportsTo")}>
-            <Select
-              value={form.manager_id || ""}
-              onChange={(e) => setForm({ ...form, manager_id: e.target.value })}
-              options={[{ value: "", label: t("common.none") }, ...users.filter((u: any) => u.id !== editing?.id).map((u: any) => ({ value: u.id, label: u.name }))]}
-            />
-          </Field>
-          <Field label={t("staff.quota")}>
-            <Input type="number" value={form.quota_monthly ?? 0} onChange={(e) => setForm({ ...form, quota_monthly: Number(e.target.value) })} />
-          </Field>
-          <Field label={t("common.status")}>
-            <Select
-              value={form.status || "active"}
-              onChange={(e) => setForm({ ...form, status: e.target.value })}
               options={[
-                { value: "active", label: t("staff.statusActive") },
-                { value: "disabled", label: t("staff.statusDisabled") },
+                { value: "sales", label: t("users.roleSales") },
+                { value: "owner", label: t("users.roleOwner") },
+                { value: "admin", label: t("users.roleAdmin") },
               ]}
             />
           </Field>
-          <Field label={t("staff.setPassword")} hint={t("staff.tempHint")} className="span-2">
-            <Input type="text" value={form.password || ""} onChange={(e) => setForm({ ...form, password: e.target.value })} placeholder="••••••••" />
+          <Field label={t("users.password")} hint={t("users.passwordHint")}>
+            <Input
+              type="text"
+              value={form.password || ""}
+              onChange={(e) => setForm({ ...form, password: e.target.value })}
+              placeholder="••••••••"
+            />
           </Field>
         </div>
       </Modal>

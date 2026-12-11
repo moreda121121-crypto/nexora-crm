@@ -294,6 +294,14 @@ export const routes: Route[] = [
       // An address someone has typed for days keeps working: aliases resolve to
       // the same account, so changing a login never locks a person out.
       let user = await one<any>(env, "SELECT * FROM users WHERE lower(email) = ?", [email]);
+      // A person can also sign in with the phone number the admin typed for
+      // them. Digits only, so spaces, dashes and a country code all match.
+      if (!user) {
+        const digits = String(body?.email || "").replace(/[^0-9]/g, "");
+        if (digits.length >= 9) {
+          user = await one<any>(env, "SELECT * FROM users WHERE replace(replace(replace(phone,' ',''),'-',''),'+','') = ?", [digits]);
+        }
+      }
       if (!user) {
         const alias = await one<any>(env, "SELECT user_id FROM login_aliases WHERE lower(email) = ?", [email]);
         if (alias) user = await one<any>(env, "SELECT * FROM users WHERE id = ?", [String(alias.user_id)]);

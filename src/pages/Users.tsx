@@ -6,7 +6,7 @@ import { Button, ConfirmButton, Field, Icon, Input, Modal, Pill, Select, Spinner
 // المستخدمون والصلاحيات: the one screen that decides who is who. Three levels
 // only, because a shop has three kinds of person in it, and the table at the
 // bottom says out loud what each one can reach so nobody has to guess.
-const ROLES = ["admin", "owner", "sales"] as const;
+const ROLES = ["sales", "owner", "admin"] as const;
 type Role = (typeof ROLES)[number];
 const ROLE_TONE: Record<string, string> = { admin: "purple", owner: "ok", sales: "soft" };
 
@@ -40,7 +40,7 @@ export default function Users() {
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const [created, setCreated] = useState<{ email: string; password: string } | null>(null);
-  const [form, setForm] = useState<any>({ name: "", email: "", phone: "", password: "", role: "sales" });
+  const [form, setForm] = useState<any>({ name: "", phone: "", password: "", role: "sales" });
 
   const load = async () => {
     setLoading(true);
@@ -62,22 +62,23 @@ export default function Users() {
     r === "admin" ? t("users.roleAdmin") : r === "owner" ? t("users.roleOwner") : t("users.roleSales");
 
   const add = async () => {
-    if (!form.name.trim() || !form.email.trim()) return toast.push(t("users.nameEmailRequired"), "error");
+    if (!form.name.trim()) return toast.push(t("users.nameRequired"), "error");
+    const digits = String(form.phone || "").replace(/[^0-9]/g, "");
+    if (digits.length < 9) return toast.push(t("users.phoneInvalid"), "error");
     setBusy(true);
     try {
       const res = await api.post<any>("/api/staff", {
         name: form.name,
-        email: form.email,
-        phone: form.phone,
+        phone: digits,
         role: form.role,
         password: form.password || undefined,
       });
-      setCreated({ email: form.email, password: res?.password || form.password });
+      setCreated({ email: digits, password: res?.password || form.password });
       setOpen(false);
-      setForm({ name: "", email: "", phone: "", password: "", role: "sales" });
+      setForm({ name: "", phone: "", password: "", role: "sales" });
       await load();
     } catch (e: any) {
-      toast.push(e.code === "email_taken" ? t("staff.emailTaken") : t("error.generic"), "error");
+      toast.push(e.code === "phone_taken" ? t("users.phoneTaken") : t("error.generic"), "error");
     } finally {
       setBusy(false);
     }
@@ -137,7 +138,7 @@ export default function Users() {
             <thead>
               <tr>
                 <th>{t("common.name")}</th>
-                <th>{t("common.email")}</th>
+                <th>{t("users.phone")}</th>
                 <th>{t("users.role")}</th>
                 <th>{t("common.status")}</th>
                 <th />
@@ -149,10 +150,10 @@ export default function Users() {
                   <td>
                     <div className="cell-name">
                       <strong>{row.name}</strong>
-                      <span>{row.phone || ""}</span>
+                      <span>{row.title || ""}</span>
                     </div>
                   </td>
-                  <td className="cell-muted" dir="ltr">{row.email}</td>
+                  <td className="cell-muted" dir="ltr">{row.phone || row.email}</td>
                   <td>
                     {can("manage_staff") ? (
                       <Select
@@ -236,15 +237,20 @@ export default function Users() {
           </div>
         }
       >
+        {/* Four fields, exactly as he asked: name, phone, level, password. The
+            phone is the login, so it is the one that has to be unique. */}
         <div className="form-grid">
           <Field label={t("common.name")}>
             <Input autoFocus value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} />
           </Field>
-          <Field label={t("common.email")}>
-            <Input type="email" dir="ltr" value={form.email} onChange={(e) => setForm({ ...form, email: e.target.value })} />
-          </Field>
-          <Field label={t("common.phone")}>
-            <Input dir="ltr" value={form.phone} onChange={(e) => setForm({ ...form, phone: e.target.value })} />
+          <Field label={t("users.phone")} hint={t("users.phoneHint")}>
+            <Input
+              dir="ltr"
+              inputMode="tel"
+              autoComplete="off"
+              value={form.phone}
+              onChange={(e) => setForm({ ...form, phone: e.target.value })}
+            />
           </Field>
           <Field label={t("users.role")}>
             <Select
@@ -253,7 +259,7 @@ export default function Users() {
               options={ROLES.map((r) => ({ value: r, label: roleLabel(r) }))}
             />
           </Field>
-          <Field label={t("users.password")} hint={t("users.passwordHint")} className="span-2">
+          <Field label={t("users.password")} hint={t("users.passwordHint")}>
             <Input dir="ltr" value={form.password} onChange={(e) => setForm({ ...form, password: e.target.value })} />
           </Field>
         </div>
@@ -268,7 +274,7 @@ export default function Users() {
       >
         <p className="small muted">{t("users.passwordBody")}</p>
         <div className="cred-box">
-          <div><span>{t("common.email")}</span><code dir="ltr">{created?.email}</code></div>
+          <div><span>{t("users.phone")}</span><code dir="ltr">{created?.email}</code></div>
           <div><span>{t("users.password")}</span><code dir="ltr">{created?.password}</code></div>
         </div>
       </Modal>

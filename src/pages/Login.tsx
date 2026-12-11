@@ -38,7 +38,7 @@ export default function Login({ mode, onDone }: { mode: "setup" | "login"; onDon
       if (err?.code === "invalid_code" || err?.code === "ticket_expired") {
         setError(locale === "ar" ? "رمز التحقق غير صحيح" : "That verification code is not right");
       } else {
-        setError(err?.status === 401 ? (locale === "ar" ? "بيانات الدخول غير صحيحة" : "Email or password is incorrect") : t("error.generic"));
+        setError(err?.status === 401 ? (locale === "ar" ? "رقم التليفون أو الإيميل أو كلمة المرور غير صحيحة" : "Phone, email or password is incorrect") : t("error.generic"));
       }
     } finally {
       setBusy(false);
@@ -97,14 +97,14 @@ export default function Login({ mode, onDone }: { mode: "setup" | "login"; onDon
                 </Field>
               </>
             ) : null}
-            <Field label={t("common.emailAddress")}>
+            <Field label={locale === "ar" ? "الإيميل أو رقم التليفون" : "Email or phone number"}>
               <Input
-                type="email"
+                type="text"
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
                 required
-                autoComplete="email"
-                placeholder="you@company.com"
+                autoComplete="username"
+                placeholder="01112345678"
               />
             </Field>
             <Field label={t("common.password")}>
