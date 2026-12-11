@@ -385,7 +385,7 @@ export const routes2: Route[] = [
     path: "/api/invoices",
     handler: async ({ env, user }) => {
       requireUser({ env, user } as Ctx);
-      const rows = await all(env, `SELECT v.*, c.name AS contact_name, c.email AS contact_email, m.name AS company_name,
+      const rows = await all(env, `SELECT v.*, c.name AS contact_name, c.email AS contact_email, c.phone AS contact_phone, m.name AS company_name,
           (SELECT COALESCE(SUM(qty * unit_price),0) FROM invoice_items i WHERE i.invoice_id = v.id) AS subtotal,
           (SELECT COALESCE(SUM(amount),0) FROM invoice_payments p WHERE p.invoice_id = v.id) AS payments_sum
         FROM invoices v LEFT JOIN contacts c ON c.id = v.contact_id LEFT JOIN companies m ON m.id = c.company_id

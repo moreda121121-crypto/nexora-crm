@@ -30,6 +30,10 @@ export default function Invoices({ id, till = false }: { id?: string; till?: boo
   // customer pays what is left.
   const [pay, setPay] = useState<any>({ amount: "", paid_at: isoDay(new Date()), method: "cash", note: "" });
   const [payBusy, setPayBusy] = useState(false);
+  // The archive search a shop uses every day: a customer's name, their phone, or
+  // an invoice number. It reads the rows already loaded, so it answers as he
+  // types and works on a phone with no signal to spare.
+  const [q, setQ] = useState("");
   // The till is this page now. It sends its own tax rate, and it is zero: the
   // shop is not charging tax and the receipt prints no tax line. The field stays
   // on the form so a taxed invoice is still possible, but it starts at zero
@@ -668,6 +672,28 @@ export default function Invoices({ id, till = false }: { id?: string; till?: boo
   const tax = ((subtotal - discountAmount) * Number(form.tax_rate || 0)) / 100;
   const total = subtotal - discountAmount + tax;
 
+  const allRows: any[] = data?.rows ?? [];
+  const digits = (v: any) => String(v || "").replace(/[^0-9]/g, "");
+  const needle = q.trim().toLowerCase();
+  const needleDigits = digits(q);
+  const shownRows = !needle
+    ? allRows
+    : allRows.filter((inv: any) => {
+        const name = String(inv.contact_name || "").toLowerCase();
+        const company = String(inv.company_name || "").toLowerCase();
+        const number = String(inv.number || "").toLowerCase();
+        const phone = digits(inv.contact_phone);
+        // A phone typed with spaces, dashes or a country code still matches: only
+        // the digits are compared, and only when there are enough of them to mean
+        // a phone rather than a stray digit in a name.
+        return (
+          name.indexOf(needle) >= 0 ||
+          company.indexOf(needle) >= 0 ||
+          number.indexOf(needle) >= 0 ||
+          (needleDigits.length >= 3 && phone.indexOf(needleDigits) >= 0)
+        );
+      });
+
   return (
     <>
       <div className="page-head">
@@ -675,9 +701,18 @@ export default function Invoices({ id, till = false }: { id?: string; till?: boo
           <h1 className="page-title">{t("invoices.title")}</h1>
           <p className="page-sub">
             {t("invoices.subtitle")} · {counts.paid ?? 0} {t("invoices.paid")} · {counts.sent ?? 0} {t("invoices.sent")}
+            {needle ? ` · ${shownRows.length} / ${allRows.length}` : ""}
           </p>
         </div>
         <div className="page-actions">
+          <div style={{ width: 280 }}>
+            <Input
+              value={q}
+              placeholder={t("invoices.searchPlaceholder")}
+              onChange={(e) => setQ(e.target.value)}
+              aria-label={t("invoices.searchPlaceholder")}
+            />
+          </div>
           <Button icon="download" onClick={() => api.download("/api/export/invoices.csv", "invoices.csv")}>
             {t("common.exportCsv")}
           </Button>
@@ -688,8 +723,10 @@ export default function Invoices({ id, till = false }: { id?: string; till?: boo
       <div className="table-card">
         {loading ? (
           <Spinner label={t("common.loading")} />
-        ) : (data?.rows ?? []).length === 0 ? (
+        ) : allRows.length === 0 ? (
           <EmptyState icon="invoices" title={t("invoices.empty")} />
+        ) : shownRows.length === 0 ? (
+          <EmptyState icon="invoices" title={t("invoices.searchEmpty")} />
         ) : (
           <table className="table">
             <thead>
@@ -703,7 +740,7 @@ export default function Invoices({ id, till = false }: { id?: string; till?: boo
               </tr>
             </thead>
             <tbody>
-              {data.rows.map((inv: any) => (
+              {shownRows.map((inv: any) => (
                 <tr key={inv.id} onClick={() => navigate(`/invoices/${inv.id}`)}>
                   <td className="cell-strong">{inv.number}</td>
                   <td>
