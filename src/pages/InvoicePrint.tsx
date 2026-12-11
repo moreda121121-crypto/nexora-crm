@@ -228,7 +228,10 @@ export default function InvoicePrint({ id }: { id: string }) {
   const logoSetting = String(settings.receipt_logo ?? "");
   const receiptLogo = logoSetting === "none" ? "" : logoSetting || DEFAULT_RECEIPT_LOGO;
   // A customer receipt names the person on the till, not the software.
-  const receiptCashier = String(settings.receipt_cashier || "Admin");
+  // Who is on the till is the person who created this invoice, not a name typed
+  // into settings. A sale taken by the admin prints the admin's name, because
+  // that is who took it. Older invoices fall back to the setting.
+  const receiptCashier = String(invoice.cashier_name || settings.receipt_cashier || "—");
   const receiptShift = String(settings.receipt_shift || "1");
   // The shop name on his documents is just عمر أفندي; the word شركة does not
   // appear on anything he hands a customer.

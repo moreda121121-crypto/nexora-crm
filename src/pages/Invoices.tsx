@@ -1223,7 +1223,7 @@ export default function Invoices({ id, till = false }: { id?: string; till?: boo
         ) : shownRows.length === 0 ? (
           <EmptyState icon="invoices" title={t("invoices.searchEmpty")} />
         ) : (
-          <table className="table">
+          <table className="table table-stack">
             <thead>
               <tr>
                 <th>{t("invoices.number")}</th>
@@ -1238,18 +1238,18 @@ export default function Invoices({ id, till = false }: { id?: string; till?: boo
               {shownRows.map((inv: any) => (
                 <tr key={inv.id} onClick={() => navigate(`/invoices/${inv.id}`)}>
                   <td className="cell-strong">{inv.number}</td>
-                  <td>
+                  <td data-label={t("invoices.customer")}>
                     <div className="cell-name">
                       <strong>{inv.contact_name || "—"}</strong>
                       <span>{inv.company_name || ""}</span>
                     </div>
                   </td>
-                  <td className="cell-muted">{fmtDate(inv.issue_date, locale, { day: "numeric", month: "short" })}</td>
-                  <td className="cell-muted">{fmtDate(inv.due_date, locale, { day: "numeric", month: "short" })}</td>
-                  <td>
+                  <td className="cell-muted" data-label={t("invoices.issueDate")}>{fmtDate(inv.issue_date, locale, { day: "numeric", month: "short" })}</td>
+                  <td className="cell-muted" data-label={t("invoices.dueDate")}>{fmtDate(inv.due_date, locale, { day: "numeric", month: "short" })}</td>
+                  <td data-label={t("invoices.status")}>
                     <Pill tone={STATUS_TONE[inv.status]}>{t(`invoices.${inv.status}`)}</Pill>
                   </td>
-                  <td style={{ textAlign: "end", fontWeight: 600 }}>{money(inv.total, inv.currency, locale)}</td>
+                  <td data-label={t("common.total")} style={{ textAlign: "end", fontWeight: 600 }}>{money(inv.total, inv.currency, locale)}</td>
                 </tr>
               ))}
             </tbody>

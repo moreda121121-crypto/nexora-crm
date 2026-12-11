@@ -419,9 +419,9 @@ export const routes2: Route[] = [
       requireUser({ env, user } as Ctx);
       const invoice = await one<any>(env, `SELECT v.*, c.name AS contact_name, c.email AS contact_email, c.phone AS contact_phone,
           c.title AS contact_title, m.name AS company_name, m.city AS company_city, m.country AS company_country,
-          d.title AS deal_title
+          d.title AS deal_title, cu.name AS cashier_name
         FROM invoices v LEFT JOIN contacts c ON c.id = v.contact_id LEFT JOIN companies m ON m.id = c.company_id
-        LEFT JOIN deals d ON d.id = v.deal_id WHERE v.id = ?`, [params.id]);
+        LEFT JOIN deals d ON d.id = v.deal_id LEFT JOIN users cu ON cu.id = v.created_by WHERE v.id = ?`, [params.id]);
       if (!invoice) return fail("not_found", 404);
       const items = await all(env, "SELECT * FROM invoice_items WHERE invoice_id = ? ORDER BY position", [params.id]);
       const totals = invoiceTotals(items, invoice.tax_rate, invoice.discount);
@@ -484,11 +484,11 @@ export const routes2: Route[] = [
       const stockLines = lines.filter((line) => line.product_id && line.qty > 0);
       const movesStock = status !== "draft" && stockLines.length > 0;
       const statements: Stmt[] = [{
-        sql: `INSERT INTO invoices (id,number,contact_id,deal_id,issue_date,due_date,currency,status,tax_rate,discount,notes,stock_moved_at,created_at,updated_at,is_demo,payment_method)
-              VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,0,?)`,
+        sql: `INSERT INTO invoices (id,number,contact_id,deal_id,issue_date,due_date,currency,status,tax_rate,discount,notes,stock_moved_at,created_at,updated_at,is_demo,payment_method,created_by)
+              VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,0,?,?)`,
         params: [id, number, body.contact_id || null, body.deal_id || null, body.issue_date || nowIso().slice(0, 10),
           body.due_date || null, body.currency || "EGP", status, Number(body.tax_rate ?? 0),
-          Number(body.discount ?? 0), body.notes || "", movesStock ? nowIso() : null, nowIso(), nowIso(), payMethod(body.payment_method)],
+          Number(body.discount ?? 0), body.notes || "", movesStock ? nowIso() : null, nowIso(), nowIso(), payMethod(body.payment_method), user.id],
       }];
       lines.forEach((it, i) => statements.push({
         sql: "INSERT INTO invoice_items (id,invoice_id,description,description_ar,qty,unit_price,position,product_id,variant) VALUES (?,?,?,?,?,?,?,?,?)",

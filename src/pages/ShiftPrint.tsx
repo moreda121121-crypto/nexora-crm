@@ -10,7 +10,7 @@ const METHOD_AR: Record<string, string> = { cash: "كاش", vodafone: "فودا�
 const fmt = (iso?: string) => {
   if (!iso) return "";
   try {
-    return new Intl.DateTimeFormat("ar-EG", {
+    return new Intl.DateTimeFormat("ar-EG-u-nu-latn", {
       timeZone: "Africa/Cairo", year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit",
     }).format(new Date(iso));
   } catch {

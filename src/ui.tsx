@@ -129,7 +129,7 @@ export function Field({ label, hint, children, className = "" }: { label?: strin
     <label className={`field ${className}`}>
       {label ? <span className="field-label">{label}</span> : null}
       {children}
-      {hint ? <span className="field-hint">{hint}</span> : null}
+      {hint ? <span className="field-hint" dir="auto">{hint}</span> : null}
     </label>
   );
 }

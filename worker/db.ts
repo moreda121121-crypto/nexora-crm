@@ -419,7 +419,7 @@ const SCHEMA_V2 = [
   `CREATE INDEX IF NOT EXISTS idx_users_token ON users(ics_token)`,
 ];
 
-const LATEST_VERSION = 17;
+const LATEST_VERSION = 18;
 
 // ── legacy tables (databases created before schema v2) ─────────────────────
 export const LEGACY_COLUMNS: Record<string, string[]> = {
@@ -493,6 +493,17 @@ const rebuild = (table: string, definition: string) => {
 };
 
 export const MIGRATIONS: Migration[] = [
+  {
+    // Who took the money. The receipt used to print a name typed into settings,
+    // so every slip said the same thing no matter who was on the till. The
+    // invoice now remembers the signed-in person who created it.
+    version: 18,
+    name: "invoice_cashier",
+    statements: [
+      "ALTER TABLE invoices ADD COLUMN created_by TEXT",
+      "CREATE INDEX IF NOT EXISTS idx_invoices_created_by ON invoices(created_by)",
+    ],
+  },
   {
     // Closing a shift: a drawer now carries a shift number, what the person
     // counted, and what the system expected. One open drawer per person at a
