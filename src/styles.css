@@ -985,3 +985,85 @@ html[dir="rtl"] @keyframes slideIn { from { transform: translateX(-24px); opacit
   margin-bottom: 8px;
   background: #fcfbfe;
 }
+
+/* ── premium pass: motion, depth and focus, applied across the whole app ─────
+   One easing curve and three durations, used everywhere. Motion only explains
+   where something came from; it never decorates and it never delays a click. */
+:root {
+  --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
+  --t-fast: 120ms;
+  --t-mid: 200ms;
+  --t-slow: 320ms;
+  --ring: 0 0 0 3px rgba(109, 59, 245, 0.18);
+}
+
+@keyframes pageIn {
+  from { opacity: 0; transform: translateY(8px); }
+  to { opacity: 1; transform: none; }
+}
+.page-enter { animation: pageIn var(--t-slow) var(--ease-out) both; }
+
+/* Focus that is visible for a keyboard and quiet for a mouse. */
+:where(button, a, input, select, textarea, [tabindex]):focus-visible {
+  outline: none;
+  box-shadow: var(--ring);
+  border-color: color-mix(in srgb, var(--purple) 45%, var(--line-strong));
+  border-radius: var(--radius-sm);
+}
+
+/* Buttons: a lift that reads as weight, not bounce. */
+.btn { transition: background var(--t-fast) var(--ease-out), border-color var(--t-fast) var(--ease-out),
+  color var(--t-fast) var(--ease-out), box-shadow var(--t-mid) var(--ease-out), transform var(--t-fast) var(--ease-out); }
+.btn:hover { transform: translateY(-0.5px); }
+.btn:active { transform: translateY(0.5px) scale(0.995); box-shadow: none; }
+.btn-primary:hover { box-shadow: 0 2px 0 rgba(255, 255, 255, 0.16) inset, 0 10px 22px -12px rgba(58, 29, 134, 0.95); }
+
+/* Inputs and selects answer the pointer before the click. */
+.input, .select, .textarea, input, select, textarea { transition: border-color var(--t-fast) var(--ease-out), box-shadow var(--t-mid) var(--ease-out), background var(--t-fast); }
+input:hover:not(:disabled), select:hover:not(:disabled), textarea:hover:not(:disabled) { border-color: var(--line-strong); }
+
+/* Cards breathe on hover only where they are clickable, so lists stay calm. */
+.card { transition: box-shadow var(--t-mid) var(--ease-out), border-color var(--t-mid) var(--ease-out); }
+a .card:hover, .card.clickable:hover { box-shadow: var(--shadow-md); border-color: #e2dcf2; }
+
+/* Tables: the row under the pointer lifts a hair and keeps its place. */
+.table tbody tr { transition: background var(--t-fast) var(--ease-out), box-shadow var(--t-fast) var(--ease-out); }
+.table tbody tr:hover { background: #f8f6fe; box-shadow: inset 2px 0 0 var(--purple); }
+html[dir="rtl"] .table tbody tr:hover { box-shadow: inset -2px 0 0 var(--purple); }
+.table thead th { position: sticky; top: 0; background: #fff; z-index: 1; }
+.table td.num, .table td[style*="text-align: end"], .kpi-value, .cash-hero-total { font-variant-numeric: tabular-nums; }
+
+/* A list arriving: each row settles a beat after the one above it. */
+@keyframes rowIn { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: none; } }
+.table tbody tr { animation: rowIn var(--t-mid) var(--ease-out) both; }
+.table tbody tr:nth-child(1) { animation-delay: 0ms; }
+.table tbody tr:nth-child(2) { animation-delay: 18ms; }
+.table tbody tr:nth-child(3) { animation-delay: 36ms; }
+.table tbody tr:nth-child(4) { animation-delay: 54ms; }
+.table tbody tr:nth-child(5) { animation-delay: 72ms; }
+.table tbody tr:nth-child(n + 6) { animation-delay: 90ms; }
+
+/* The sidebar marks where you are with a pill that slides, not a colour that snaps. */
+.nav-item { transition: background var(--t-fast) var(--ease-out), color var(--t-fast) var(--ease-out), padding-inline-start var(--t-fast) var(--ease-out); }
+.nav-item:hover { background: #f6f3fe; }
+
+/* Toasts and modals share one entrance. */
+.toast { animation: pop var(--t-mid) var(--ease-out) both; }
+.modal-overlay { animation: fade var(--t-fast) var(--ease-out) both; }
+.modal { animation: pop var(--t-mid) var(--ease-out) both; }
+
+/* Numbers never jump width while they update. */
+.money, .kpi-value, .pur-card-value, .cash-tile-value { font-variant-numeric: tabular-nums; letter-spacing: -0.01em; }
+
+@media (max-width: 760px) {
+  .cash-tiles, .pur-strip { grid-template-columns: minmax(0, 1fr) !important; }
+  .cash-hero-total { font-size: 30px; }
+  .cash-hero { padding: 18px; border-radius: 16px; }
+  .page-enter { animation-duration: 220ms; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .page-enter, .table tbody tr, .modal, .modal-overlay, .toast { animation: none !important; }
+  .btn, .card, .table tbody tr, .nav-item, input, select, textarea { transition: none !important; }
+  .btn:hover, .btn:active { transform: none; }
+}

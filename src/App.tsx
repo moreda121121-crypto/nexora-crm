@@ -451,7 +451,12 @@ function Shell({
 
         <main className="page">
           <Suspense fallback={<div style={{ padding: 40 }}><Spinner label={t("common.loading")} /></div>}>
-            <Routes path={path} navigate={navigate} boot={boot} can={can} />
+            {/* Keyed on the route so every screen arrives with the same short
+                lift-and-settle. It is the only motion in the app that plays
+                without being asked, so it stays quick and quiet. */}
+            <div className="page-enter" key={path.split("?")[0]}>
+              <Routes path={path} navigate={navigate} boot={boot} can={can} />
+            </div>
           </Suspense>
         </main>
       </div>
