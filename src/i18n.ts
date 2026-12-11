@@ -42,6 +42,7 @@ const en = {
   common: {
     search: "Search",
     filters: "Filters",
+    refresh: "Refresh",
     add: "Add",
     save: "Save",
     cancel: "Cancel",
@@ -954,6 +955,7 @@ const ar: Dict = {
   common: {
     search: "بحث",
     filters: "فلاتر",
+    refresh: "تحديث",
     add: "إضافة",
     save: "حفظ",
     cancel: "إلغاء",
