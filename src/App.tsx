@@ -388,10 +388,10 @@ function Shell({
             </em>
           </button>
 
-          <button className={`nav-item ${root === "settings" ? "active" : ""}`} onClick={() => navigate("/settings")}>
+          {can("manage_settings") ? <button className={`nav-item ${root === "settings" ? "active" : ""}`} onClick={() => navigate("/settings")}>
             <Icon name="settings" size={17} />
             <span>{t("nav.settings")}</span>
-          </button>
+          </button> : null}
 
           <div className="user-block" ref={menuRef}>
             <button className="user-btn" onClick={() => setMenuOpen((v) => !v)}>
