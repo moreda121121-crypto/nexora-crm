@@ -500,8 +500,12 @@ export const MIGRATIONS: Migration[] = [
     // already have are renamed onto the three.
     version: 13,
     name: "three_permission_levels",
+    // The three levels themselves live in DEFAULT_ROLE_PERMISSIONS, which the
+    // boot step merges into every workspace, so the rules cannot drift between a
+    // new database and an old one. This only puts the people onto the three:
+    // whoever was a manager is an owner, and the two counter-level names become
+    // sales, because a shop has three kinds of person in it and no fourth.
     statements: [
-      `INSERT OR REPLACE INTO settings (key, value) VALUES ('role_permissions', '${js}')`,
       "UPDATE users SET role = 'sales' WHERE role = 'agent'",
       "UPDATE users SET role = 'sales' WHERE role = 'viewer'",
       "UPDATE users SET role = 'owner' WHERE role = 'manager'",
