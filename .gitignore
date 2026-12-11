@@ -3,3 +3,7 @@ dist/
 .wrangler/
 .dev.vars
 *.log
+
+# Row-level exports never go in the repo: backups hold real customer records.
+# History already carries one (17ec265 and earlier); new exports stay outside.
+backups/
