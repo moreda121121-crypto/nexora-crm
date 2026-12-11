@@ -306,11 +306,24 @@ export const routes6: Route[] = [
   {
     method: "DELETE",
     path: "/api/purchases/:id",
-    handler: async ({ env, user, params }) => {
+    handler: async ({ env, user, params, query }) => {
       requireUser({ env, user } as Ctx);
       if (user.role !== "owner") return fail("owner_only", 403);
       const purchase = await one<any>(env, "SELECT * FROM purchase_invoices WHERE id = ?", [params.id]);
       if (!purchase) return fail("not_found", 404);
+      // ?hard=1 is the owner clearing a mistake out for good: the lines, the
+      // header and any drawer line it wrote all go. Without it the record is
+      // kept and only hidden, the way every other record in the app behaves.
+      const hard = String(query?.get?.("hard") || "") === "1";
+      if (hard) {
+        await run(env, [
+          { sql: "DELETE FROM purchase_items WHERE purchase_id = ?", params: [params.id] },
+          { sql: "DELETE FROM drawer_moves WHERE reference_type = 'purchase' AND reference_id = ?", params: [params.id] },
+          { sql: "DELETE FROM purchase_invoices WHERE id = ?", params: [params.id] },
+        ]);
+        await audit(env, user.id, "purchase.purge", "purchase", params.id, `${purchase.number} removed for good`);
+        return json({ ok: true, purged: true });
+      }
       await exec(env, "UPDATE purchase_invoices SET deleted_at = ?, deleted_by = ? WHERE id = ?", [nowIso(), user.id, params.id]);
       await audit(env, user.id, "purchase.delete", "purchase", params.id, `${purchase.number} deleted`);
       return json({ ok: true });
