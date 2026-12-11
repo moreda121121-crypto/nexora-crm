@@ -763,6 +763,24 @@ export const routes2: Route[] = [
     },
   },
   {
+    // Another address for the same account, for the person who has been typing
+    // a different one for months. An address belongs to exactly one account.
+    method: "POST",
+    path: "/api/staff/:id/aliases",
+    handler: async ({ env, user, params, body }) => {
+      requireUser({ env, user } as Ctx);
+      if (!(await can(env, user, "manage_staff"))) return fail("forbidden", 403);
+      const email = String(body?.email || "").trim().toLowerCase();
+      if (!email || !email.includes("@")) return fail("email_invalid");
+      const taken = await one<any>(env, "SELECT id FROM users WHERE lower(email) = ?", [email]);
+      const aliased = await one<any>(env, "SELECT user_id FROM login_aliases WHERE lower(email) = ?", [email]);
+      if (taken || aliased) return fail("email_taken", 409);
+      await exec(env, "INSERT INTO login_aliases (email, user_id, created_at) VALUES (?,?,?)", [email, params.id, nowIso()]);
+      await audit(env, user.id, "staff.alias", "user", params.id, `alias ${email}`);
+      return json({ ok: true });
+    },
+  },
+  {
     method: "DELETE",
     path: "/api/staff/:id",
     handler: async ({ env, user, params }) => {
