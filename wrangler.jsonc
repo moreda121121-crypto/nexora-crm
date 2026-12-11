@@ -3,8 +3,16 @@
   "main": "worker/index.ts",
   "compatibility_date": "2026-11-15",
   "assets": { "directory": "./dist", "binding": "ASSETS", "not_found_handling": "single-page-application" },
-  "durable_objects": { "bindings": [{ "name": "DB", "class_name": "Database" }] },
-  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Database"] }],
+  "durable_objects": {
+    "bindings": [
+      { "name": "DB", "class_name": "Database" },
+      { "name": "REGISTRY", "class_name": "Registry" }
+    ]
+  },
+  "migrations": [
+    { "tag": "v1", "new_sqlite_classes": ["Database"] },
+    { "tag": "v2", "new_sqlite_classes": ["Registry"] }
+  ],
   "triggers": { "crons": ["*/5 * * * *", "0 1 * * *"] },
   "observability": { "enabled": true }
 }

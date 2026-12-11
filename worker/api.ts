@@ -26,11 +26,16 @@ export const fail = (message: string, status = 400) => json({ error: message }, 
 export const uid = (prefix: string) => `${prefix}_${crypto.randomUUID().replace(/-/g, "").slice(0, 14)}`;
 export const nowIso = () => new Date().toISOString();
 
-export async function run(env: Env, statements: Stmt[], transaction = true): Promise<any[][]> {
-  const stub = env.DB.get(env.DB.idFromName("global"));
+// wipe empties the database behind the place, which is how a deleted place is
+// taken apart. It is only ever reached from the places route, never from a request
+// that came in through a place's own link.
+export async function run(env: Env, statements: Stmt[], transaction = true, wipe = false): Promise<any[][]> {
+  // One database per place. No place on the request means the original
+  // workspace, so nothing that works today changes behaviour.
+  const stub = env.DB.get(env.DB.idFromName(env.PLACE || "global"));
   const res = await stub.fetch("https://do/rpc", {
     method: "POST",
-    body: JSON.stringify({ statements, transaction }),
+    body: JSON.stringify({ statements, transaction, wipe }),
   });
   const data: any = await res.json();
   if (data.error) throw new Error(data.message || data.error);
@@ -87,8 +92,16 @@ function readCookie(req: Request, name: string): string | null {
   return null;
 }
 
-export function sessionCookie(token: string, maxAge = 60 * 60 * 24 * 30): string {
-  return `${SESSION_COOKIE}=${encodeURIComponent(token)}; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=${maxAge}`;
+// A place keeps its session under its own link, so one phone can be signed in to
+// the original workspace and to a place at the same time without either cookie
+// knocking the other out.
+export function cookiePath(env: any): string {
+  const place = String(env?.PLACE || "");
+  return place.startsWith("place:") ? `/p/${place.slice(6)}` : "/";
+}
+
+export function sessionCookie(token: string, maxAge = 60 * 60 * 24 * 30, path = "/"): string {
+  return `${SESSION_COOKIE}=${encodeURIComponent(token)}; Path=${path}; HttpOnly; Secure; SameSite=Lax; Max-Age=${maxAge}`;
 }
 export const clearCookie = () =>
   `${SESSION_COOKIE}=; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=0`;
@@ -275,7 +288,7 @@ export const routes: Route[] = [
       await exec(env, "INSERT INTO sessions (token,user_id,created_at,expires_at) VALUES (?,?,?,?)", [
         token, id, nowIso(), new Date(Date.now() + 30 * 864e5).toISOString(),
       ]);
-      return json({ ok: true }, 200, { "set-cookie": sessionCookie(token) });
+      return json({ ok: true }, 200, { "set-cookie": sessionCookie(token, undefined, cookiePath(env)) });
     },
   },
   {
@@ -349,7 +362,7 @@ export const routes: Route[] = [
       await run(env, statements);
       const csrf = readCsrfCookie(req, CSRF_COOKIE) || randomToken(24);
       return json({ ok: true }, 200, {
-        "set-cookie": `${sessionCookie(token).split(", ").join(", ")}, ${csrfCookie(csrf)}`,
+        "set-cookie": `${sessionCookie(token, undefined, cookiePath(env)).split(", ").join(", ")}, ${csrfCookie(csrf)}`,
       });
     },
   },

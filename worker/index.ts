@@ -1,4 +1,5 @@
 import { Database } from "./db";
+import { Registry, getPlace } from "./registry";
 import type { Env } from "./db";
 import { HttpError, clearBootCache, currentUser, fail, getSettings, routes, run } from "./api";
 import { routes2 } from "./api2";
@@ -6,11 +7,12 @@ import { routes3 } from "./api3";
 import { routes4 } from "./api4";
 import { routes5 } from "./api5";
 import { routes6 } from "./api6";
+import { routes7 } from "./api7";
 import { runMaintenance } from "./maintenance";
 import { audit } from "./integrations";
 import { CSRF_HEADER, clientIp, readCookie, verifyMetaSignature } from "./security";
 
-export { Database };
+export { Database, Registry };
 
 const SECURITY_HEADERS: Record<string, string> = {
   "x-robots-tag": "noindex, nofollow, noarchive",
@@ -47,7 +49,7 @@ function match(pattern: string, pathname: string): Record<string, string> | null
 
 async function handleApi(req: Request, env: Env): Promise<Response> {
   const url = new URL(req.url);
-  const table = [...routes, ...routes2, ...routes3, ...routes4, ...routes5, ...routes6];
+  const table = [...routes, ...routes2, ...routes3, ...routes4, ...routes5, ...routes6, ...routes7];
   let rawBody = "";
   if (req.method !== "GET" && req.method !== "DELETE") {
     rawBody = await req.clone().text();
@@ -134,13 +136,60 @@ export default {
   },
   async fetch(req: Request, env: Env): Promise<Response> {
     const url = new URL(req.url);
-    if (url.pathname.startsWith("/api/")) return handleApi(req, env);
-    const res = await env.ASSETS.fetch(req);
-    const headers = new Headers(res.headers);
-    for (const [k, v] of Object.entries(SECURITY_HEADERS)) headers.set(k, v);
-    if (url.pathname === "/" || !url.pathname.includes(".")) {
-      headers.set("cache-control", "no-store");
+    // A place is opened from its own link: /p/<slug>/... . The prefix is resolved
+    // here and stripped before anything else runs, so every route, every asset and
+    // the whole SPA keep working unchanged — they simply talk to that place's
+    // database instead of the original workspace's.
+    const placeMatch = url.pathname.match(/^\/p\/([a-z0-9-]+)(\/.*)?$/);
+    if (placeMatch) {
+      const slug = placeMatch[1];
+      const rest = placeMatch[2] || "/";
+      const place = await getPlace(env, slug);
+      if (!place || place.status !== "active") {
+        return new Response(placeMissingPage(slug), {
+          status: 404,
+          headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" },
+        });
+      }
+      const placeEnv: Env = { ...env, PLACE: `place:${place.slug}` };
+      const inner = new URL(req.url);
+      inner.pathname = rest;
+      const innerReq = new Request(inner.toString(), req);
+      if (rest.startsWith("/api/")) return handleApi(innerReq, placeEnv);
+      // The built SPA asks for /assets/... at the root, so a page load under the
+      // prefix only ever needs the shell; the router strips the prefix itself.
+      const shell = new URL(req.url);
+      shell.pathname = "/";
+      return serveAssets(new Request(shell.toString(), { method: "GET", headers: req.headers }), env);
     }
-    return new Response(res.body, { status: res.status, headers });
+    if (url.pathname.startsWith("/api/")) return handleApi(req, env);
+    return serveAssets(req, env);
   },
 };
+
+async function serveAssets(req: Request, env: Env): Promise<Response> {
+  const url = new URL(req.url);
+  const res = await env.ASSETS.fetch(req);
+  const headers = new Headers(res.headers);
+  for (const [k, v] of Object.entries(SECURITY_HEADERS)) headers.set(k, v);
+  if (url.pathname === "/" || !url.pathname.includes(".")) {
+    headers.set("cache-control", "no-store");
+  }
+  return new Response(res.body, { status: res.status, headers });
+}
+
+// A link to a place that does not exist must not look like the original
+// workspace, or a customer would land in somebody else's shop.
+function placeMissingPage(slug: string): string {
+  return `<!doctype html><html lang="ar" dir="rtl"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>الرابط غير موجود · NEXORA</title>
+<style>body{margin:0;min-height:100vh;display:grid;place-items:center;background:#f7f5fb;
+font-family:system-ui,-apple-system,"Segoe UI",sans-serif;color:#241a3d;text-align:center;padding:24px}
+.card{background:#fff;border:1px solid #e9e3f6;border-radius:20px;padding:34px 26px;max-width:420px;
+box-shadow:0 24px 60px -34px rgba(38,20,84,.45)}h1{font-size:19px;margin:0 0 8px}
+p{color:#6b6285;font-size:13.5px;line-height:1.6;margin:0}</style></head><body><div class="card">
+<h1>الرابط ده مش موجود</h1>
+<p>مساحة العمل اللي بتدور عليها مش متاحة على العنوان <b>${slug.replace(/[<>&]/g, "")}</b>.
+اتأكد من اللينك مع صاحب المحل.</p></div></body></html>`;
+}

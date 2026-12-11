@@ -15,12 +15,22 @@ function csrfToken(): string {
   return match ? decodeURIComponent(match[1]) : "";
 }
 
+// A place is opened under /p/<slug>/, so every call it makes has to carry that
+// prefix or it would land on the original workspace instead of its own database.
+// On the original workspace the prefix is empty and nothing changes.
+export const PLACE_BASE = (() => {
+  if (typeof window === "undefined") return "";
+  const m = window.location.pathname.match(/^\/p\/[a-z0-9-]+(?=\/|$)/);
+  return m ? m[0] : "";
+})();
+
 async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
+  const url = path.startsWith("/") && PLACE_BASE ? PLACE_BASE + path : path;
   const method = (init.method || "GET").toUpperCase();
   const headers: Record<string, string> = {};
   if (init.body) headers["content-type"] = "application/json";
   if (method !== "GET" && method !== "HEAD") headers["x-nexora-csrf"] = csrfToken();
-  const res = await fetch(path, {
+  const res = await fetch(url, {
     credentials: "same-origin",
     ...init,
     headers,

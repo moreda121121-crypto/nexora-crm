@@ -1,5 +1,5 @@
 import React, { Suspense, createContext, lazy, useCallback, useContext, useEffect, useMemo, useState } from "react";
-import { api } from "./api";
+import { api, PLACE_BASE } from "./api";
 import { isRtl, translate, type Locale } from "./i18n";
 import { Avatar, Button, Icon, Logo, Spinner, ToastHost, useClickOutside } from "./ui";
 import Login from "./pages/Login";
@@ -79,9 +79,13 @@ const NAV: { key: string; path: string; icon: string; perm: string }[] = [
 ];
 
 function usePath() {
-  const [path, setPath] = useState(() => window.location.pathname + window.location.search);
+  // The same prefix the API uses: the app's routes are written as /invoices,
+  // /pos and so on, so the place prefix is stripped before matching and put back
+  // on when the address bar changes.
+  const strip = (value: string) => (PLACE_BASE && value.startsWith(PLACE_BASE) ? value.slice(PLACE_BASE.length) || "/" : value);
+  const [path, setPath] = useState(() => strip(window.location.pathname + window.location.search));
   useEffect(() => {
-    const onPop = () => setPath(window.location.pathname + window.location.search);
+    const onPop = () => setPath(strip(window.location.pathname + window.location.search));
     window.addEventListener("popstate", onPop);
     return () => window.removeEventListener("popstate", onPop);
   }, []);
@@ -89,10 +93,10 @@ function usePath() {
     // Print views render outside the app shell; route to them with a real page
     // load so their standalone document never has to live inside the SPA tree.
     if (to.startsWith("/print/")) {
-      window.location.assign(to);
+      window.location.assign(PLACE_BASE + to);
       return;
     }
-    window.history.pushState({}, "", to);
+    window.history.pushState({}, "", PLACE_BASE + to);
     setPath(to);
     window.scrollTo({ top: 0 });
   }, []);

@@ -9,6 +9,10 @@
 export interface Env {
   DB: DurableObjectNamespace;
   ASSETS: Fetcher;
+  // Which place this request belongs to. Unset means the original workspace, so
+  // every existing route and every existing row keeps behaving exactly as before.
+  PLACE?: string;
+  REGISTRY?: DurableObjectNamespace;
 }
 
 export type Stmt = { sql: string; params?: unknown[] };
@@ -1093,11 +1097,15 @@ export class Database {
   async fetch(req: Request): Promise<Response> {
     if (req.method !== "POST") return new Response("method not allowed", { status: 405 });
     try { this.ensureMigrations(); } catch { /* surfaced through settings.migration_error */ }
-    let body: { statements: Stmt[]; transaction?: boolean };
+    let body: { statements: Stmt[]; transaction?: boolean; wipe?: boolean };
     try {
       body = await req.json();
     } catch {
       return Response.json({ error: "bad_json" }, { status: 400 });
+    }
+    if (body.wipe) {
+      await this.ctx.storage.deleteAll();
+      return Response.json({ results: [] });
     }
     const statements = body.statements ?? [];
     try {
