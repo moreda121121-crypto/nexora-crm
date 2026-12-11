@@ -419,7 +419,7 @@ const SCHEMA_V2 = [
   `CREATE INDEX IF NOT EXISTS idx_users_token ON users(ics_token)`,
 ];
 
-const LATEST_VERSION = 13;
+const LATEST_VERSION = 14;
 
 // ── legacy tables (databases created before schema v2) ─────────────────────
 export const LEGACY_COLUMNS: Record<string, string[]> = {
@@ -493,6 +493,24 @@ const rebuild = (table: string, definition: string) => {
 };
 
 export const MIGRATIONS: Migration[] = [
+  {
+    // A login is an address someone types, and people type the one they learnt.
+    // Aliases let an account answer to more than one without a second account.
+    version: 14,
+    name: "login_aliases",
+    statements: [
+      `CREATE TABLE IF NOT EXISTS login_aliases (
+        email TEXT PRIMARY KEY,
+        user_id TEXT NOT NULL,
+        created_at TEXT NOT NULL
+      )`,
+      // He has been typing admin@nexora.demo since the first day, so that
+      // address keeps signing him into the same account.
+      `INSERT OR IGNORE INTO login_aliases (email, user_id, created_at)
+         SELECT 'admin@nexora.demo', id, datetime('now')
+         FROM users WHERE role = 'owner' LIMIT 1`,
+    ],
+  },
   {
     // Three levels, written down where the server reads them: admin, owner
     // (صاحب المكان) and sales. The stored map is replaced rather than merged so

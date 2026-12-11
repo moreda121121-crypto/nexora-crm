@@ -390,7 +390,7 @@ export const routes2: Route[] = [
           (SELECT COALESCE(SUM(qty * unit_price),0) FROM invoice_items i WHERE i.invoice_id = v.id) AS subtotal,
           (SELECT COALESCE(SUM(amount),0) FROM invoice_payments p WHERE p.invoice_id = v.id) AS payments_sum
         FROM invoices v LEFT JOIN contacts c ON c.id = v.contact_id LEFT JOIN companies m ON m.id = c.company_id
-        WHERE v.deleted_at IS NULL ORDER BY v.issue_date DESC`);
+        WHERE v.deleted_at IS NULL ORDER BY v.issue_date DESC, v.created_at DESC, v.number DESC`);
       const withTotals = rows.map((r: any) => {
         const t = invoiceTotals([{ qty: 1, unit_price: r.subtotal }], r.tax_rate, r.discount);
         const paid = invoicePaid(Number(r.payments_sum || 0), String(r.status), t.total);

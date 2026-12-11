@@ -291,7 +291,13 @@ export const routes: Route[] = [
           "retry-after": String(limit.retry_after || 60),
         });
       }
-      const user = await one(env, "SELECT * FROM users WHERE lower(email) = ?", [email]);
+      // An address someone has typed for days keeps working: aliases resolve to
+      // the same account, so changing a login never locks a person out.
+      let user = await one<any>(env, "SELECT * FROM users WHERE lower(email) = ?", [email]);
+      if (!user) {
+        const alias = await one<any>(env, "SELECT user_id FROM login_aliases WHERE lower(email) = ?", [email]);
+        if (alias) user = await one<any>(env, "SELECT * FROM users WHERE id = ?", [String(alias.user_id)]);
+      }
       if (!user || user.status !== "active") return fail("invalid_credentials", 401);
       if (!(await verifyPassword(password, user.password_hash))) return fail("invalid_credentials", 401);
       await clearRateLimit(env, `login:${ip}:${email}`);
