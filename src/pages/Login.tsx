@@ -83,6 +83,17 @@ export default function Login({ mode, onDone }: { mode: "setup" | "login"; onDon
       </div>
 
       <div className="auth-main">
+        {/* The two-panel layout is desktop only; on a phone the form used to
+            float on the background with nothing above it. This is the same
+            brand block the sidebar carries, so the first screen he shows a
+            customer looks like the product and not a bare form. */}
+        <div className="auth-mobile-brand">
+          <Logo size={44} />
+          <div>
+            <span className="brand-word">NEXORA</span>
+            <span className="brand-sub">{t("brand.tagline")}</span>
+          </div>
+        </div>
         <div className="auth-card">
           <h2>{mode === "setup" ? t("auth.setupTitle") : t("auth.welcome")}</h2>
           <p className="sub">{mode === "setup" ? t("auth.setupSubtitle") : t("auth.subtitle")}</p>

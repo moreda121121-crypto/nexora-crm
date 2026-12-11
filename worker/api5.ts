@@ -136,6 +136,24 @@ export const routes5: Route[] = [
         const like = `%${q}%`;
         params.push(like, like, like, like);
       }
+      // The till asks for view=slim: it needs a code, a name, a price and what is
+      // on the shelf, not photos, descriptions or the catalogue totals. On a phone
+      // the full list was 74 KB of JSON for a search box, and it was the slowest
+      // call on the invoices screen.
+      const slim = String(query.get("view") || "") === "slim";
+      if (slim) {
+        const thin = await all<any>(
+          env,
+          `SELECT id, code, barcode, name, name_ar, price, stock, sizes, size_stock, active
+             FROM products WHERE ${clause} ORDER BY created_at DESC LIMIT 300`,
+          params
+        );
+        return json({ rows: thin.map((row) => ({
+          id: row.id, code: row.code, barcode: row.barcode || "", name: row.name, name_ar: row.name_ar || "",
+          price: num(row.price), stock: num(row.stock), active: Number(row.active) === 1,
+          sizes: safeJson<string[]>(row.sizes, []), size_stock: safeJson<Record<string, number>>(row.size_stock, {}),
+        })) });
+      }
       const rows = await all(env, `SELECT * FROM products WHERE ${clause} ORDER BY created_at DESC LIMIT 300`, params);
       const counts = await one<any>(
         env,

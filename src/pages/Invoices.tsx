@@ -115,7 +115,7 @@ export default function Invoices({ id, till = false }: { id?: string; till?: boo
 
   useEffect(() => {
     api.get<any>("/api/contacts?pageSize=50").then((r) => setContacts(r.rows)).catch(() => {});
-    api.get<any>("/api/products").then((r) => setProducts(r.rows || [])).catch(() => {});
+    api.get<any>("/api/products?view=slim").then((r) => setProducts(r.rows || [])).catch(() => {});
   }, []);
 
   // A barcode gun in keyboard mode is a keyboard: it types the code wherever the

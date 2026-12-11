@@ -19,3 +19,19 @@ createRoot(document.getElementById("root")!).render(
     </Suspense>
   </React.StrictMode>
 );
+
+// The screens he opens every day are separate chunks, and the chunk used to
+// download only after the session call came back, so the first screen waited on
+// two round trips in a row. Warming the four till-and-counter chunks here runs
+// them beside /api/session instead of after it. The import() results are dropped
+// on purpose: the route's own lazy() call finds the module already in memory.
+if (typeof window !== "undefined") {
+  const warm = () => {
+    void import("./pages/POS").catch(() => {});
+    void import("./pages/Invoices").catch(() => {});
+    void import("./pages/Products").catch(() => {});
+    void import("./pages/Users").catch(() => {});
+  };
+  if ("requestIdleCallback" in window) (window as any).requestIdleCallback(warm, { timeout: 200 });
+  else setTimeout(warm, 0);
+}

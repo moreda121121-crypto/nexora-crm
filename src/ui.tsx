@@ -83,15 +83,19 @@ export function Icon({ name, size = 18, className = "", strokeWidth = 1.6 }: { n
 }
 
 export function Logo({ size = 30 }: { size?: number }) {
+  // The gradient needs its own id per instance: the login page renders the mark
+  // twice (once in the desktop panel, once in the phone header), and two <defs>
+  // with the same id left the visible one painting an empty square.
+  const gid = `nx-g-${React.useId().replace(/[^a-zA-Z0-9_-]/g, "")}`;
   return (
     <svg width={size} height={size} viewBox="0 0 64 64" className="logo-mark" aria-hidden="true">
       <defs>
-        <linearGradient id="nx-g" x1="0" y1="0" x2="1" y2="1">
+        <linearGradient id={gid} x1="0" y1="0" x2="1" y2="1">
           <stop offset="0" stopColor="#9B6BFF" />
           <stop offset="1" stopColor="#4C1D95" />
         </linearGradient>
       </defs>
-      <rect width="64" height="64" rx="18" fill="url(#nx-g)" />
+      <rect width="64" height="64" rx="18" fill={`url(#${gid})`} />
       <path d="M20 45V19h5.6l13 16.4V19H44v26h-5.6L25.4 28.6V45z" fill="#fff" />
     </svg>
   );
