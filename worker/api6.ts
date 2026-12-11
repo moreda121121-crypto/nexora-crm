@@ -307,6 +307,79 @@ export const routes6: Route[] = [
       });
     },
   },
+  {
+    // A clean start that does not lie about stock. Every invoice is removed and
+    // every unit those invoices took out of the warehouse goes back first, so an
+    // item's quantity reads as it did before any invoice touched it. The
+    // catalogue - codes, prices, sizes, photos - is never touched, and neither
+    // are customers, purchases or the people who sign in.
+    //
+    // One transaction: the stock goes back and the paper goes away together, or
+    // neither happens, so nothing can be added back twice.
+    method: "POST",
+    path: "/api/admin/reset-invoices",
+    handler: async ({ env, user, body }) => {
+      requireUser({ env, user } as Ctx);
+      if (user.role !== "admin") return fail("owner_only", 403);
+      if (String(body?.confirm || "") !== "RESET") return fail("confirm_required", 422);
+
+      const invoices = await all<any>(env, "SELECT id, number, stock_moved_at FROM invoices");
+      const items = await all<any>(env, `SELECT i.invoice_id, i.product_id, i.variant, i.qty, i.description
+        FROM invoice_items i JOIN invoices v ON v.id = i.invoice_id`);
+      const products = await all<any>(env, "SELECT id, code, name, stock, size_stock FROM products");
+
+      // What each product should gain back, from invoices that actually took it.
+      const moved = new Set(invoices.filter((i) => i.stock_moved_at).map((i) => String(i.id)));
+      const restore: Record<string, { qty: number; bySize: Record<string, number> }> = {};
+      const orphans: any[] = [];
+      for (const it of items) {
+        if (!moved.has(String(it.invoice_id))) continue;
+        if (!it.product_id) continue;
+        const qty = Math.trunc(Number(it.qty || 0));
+        if (qty <= 0) continue;
+        const product = products.find((p) => String(p.id) === String(it.product_id));
+        if (!product) { orphans.push({ invoice: it.invoice_id, description: it.description, qty }); continue; }
+        const key = String(it.product_id);
+        if (!restore[key]) restore[key] = { qty: 0, bySize: {} };
+        restore[key].qty += qty;
+        if (it.variant) restore[key].bySize[String(it.variant)] = (restore[key].bySize[String(it.variant)] || 0) + qty;
+      }
+
+      const report: any[] = [];
+      const statements: Stmt[] = [];
+      for (const p of products) {
+        const add = restore[String(p.id)];
+        const before = Number(p.stock || 0);
+        const sizeStock = (() => { try { return JSON.parse(p.size_stock || "{}"); } catch { return {}; } })();
+        const beforeSizes = { ...sizeStock };
+        if (add) {
+          for (const [size, qty] of Object.entries(add.bySize)) sizeStock[size] = Number(sizeStock[size] || 0) + Number(qty);
+          const after = before + add.qty;
+          statements.push({
+            sql: "UPDATE products SET stock = ?, size_stock = ?, updated_at = ? WHERE id = ?",
+            params: [after, JSON.stringify(sizeStock), nowIso(), p.id],
+          });
+          statements.push({
+            sql: "INSERT INTO stock_movements (id,product_id,variant,qty,direction,reference_type,reference_id,note,created_by,created_at) VALUES (?,?,?,?,?,?,?,?,?,?)",
+            params: [uid("stm"), p.id, null, add.qty, 1, "invoice_reset", "", "returned from invoices before the reset", user.id, nowIso()],
+          });
+          report.push({ code: p.code, name: p.name, before, after, returned: add.qty, beforeSizes, afterSizes: sizeStock });
+        } else {
+          report.push({ code: p.code, name: p.name, before, after: before, returned: 0, beforeSizes, afterSizes: beforeSizes });
+        }
+      }
+
+      // The paper goes with it: payments, their drawer lines, the lines, the invoices.
+      statements.push({ sql: "DELETE FROM drawer_moves", params: [] });
+      statements.push({ sql: "DELETE FROM invoice_payments", params: [] });
+      statements.push({ sql: "DELETE FROM invoice_items", params: [] });
+      statements.push({ sql: "DELETE FROM invoices", params: [] });
+      statements.push({ sql: "DELETE FROM drawers", params: [] });
+      await run(env, statements, true);
+      await audit(env, user.id, "admin.reset_invoices", "invoice", "", `${invoices.length} invoices removed, stock returned`);
+      return json({ ok: true, invoicesRemoved: invoices.length, orphans, products: report });
+    },
+  },
   // ── purchases: goods in, at what they cost ───────────────────────────────
   {
     method: "GET",
