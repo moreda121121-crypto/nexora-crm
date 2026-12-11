@@ -1210,3 +1210,7 @@ html[dir="rtl"] .table tbody tr:hover { box-shadow: inset -2px 0 0 var(--purple)
   .admin-cta { padding: 12px; gap: 10px; }
   .admin-cta-go { font-size: 12px; }
 }
+.table select { min-width: 128px; }
+@media (max-width: 760px) {
+  .table select { min-width: 108px; font-size: 14px; }
+}

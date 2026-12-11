@@ -683,6 +683,9 @@ export const routes2: Route[] = [
     path: "/api/staff",
     handler: async ({ env, user }) => {
       requireUser({ env, user } as Ctx);
+      // The staff list carries everyone's address and level: the counter has no
+      // business reading it, and the menu already keeps them out of the screen.
+      if (!(await can(env, user, "manage_staff"))) return fail("forbidden", 403);
       const [users, teams, settings] = await Promise.all([
         all(env, `SELECT u.id,u.name,u.name_ar,u.email,u.role,u.title,u.title_ar,u.team_id,u.manager_id,u.status,u.hue,
             u.quota_monthly,u.phone,u.created_at,

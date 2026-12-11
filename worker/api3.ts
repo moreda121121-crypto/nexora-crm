@@ -942,7 +942,8 @@ export const routes3: Route[] = [
     path: "/api/trash",
     handler: async ({ env, user }) => {
       requireUser({ env, user } as Ctx);
-      if (!(await can(env, user, "view_all"))) return fail("forbidden", 403);
+      // Deleted records are a management view, not a counter one.
+      if (!(await can(env, user, "restore_records"))) return fail("forbidden", 403);
       const entities: [string, string, string][] = [
         ["contacts", "contacts", "name"],
         ["companies", "companies", "name"],
