@@ -124,6 +124,48 @@ read back and no test account remained.
 8. `INV-2026-1012` — a draft for 600 with no customer, not created by this agent.
    Restored after a permission test soft-deleted it; leave it alone, ask him what it is.
 
+
+## Last changes before this handoff (2026-12-11, evening)
+
+- **One place to add a person.** الفريق is gone from the sidebar (the line had been
+  missed on the first pass; removed in version `94b0c9b8`). `/staff` still renders the
+  people screen so an old bookmark never 404s.
+- **A phone is optional.** A person needs a name and a password. If no phone and no
+  email is given, the row gets an internal unreachable address (`<slug>-<rand>@local.invalid`);
+  the name is the login. A phone that is typed must be 9-15 digits and unique.
+- **The password rule is enforced, not just written.** Server: `passwordProblem` —
+  10 characters or more, at least one letter and one digit, not a common word.
+  The form now checks the same rule before sending and refuses with its own Arabic
+  message. The value is used exactly as typed: never trimmed, never rewritten.
+  The field is masked (`type=password`) with a show/hide eye.
+- **The people dialog** is one column, 520 wide, inside the viewport with the close
+  button inside the panel — verified at 1280 with no horizontal scroll.
+- **Invoices page** is the archive only: the `+ فاتورة جديدة` button is gone, replaced
+  by one labelled door `فاتورة جديدة من الكاشير` that opens the till. The counts are
+  three chips under a short subtitle instead of a sentence glued together with dots.
+- **Header**: عربي | EN toggle and a sign-out button in the top bar and the mobile bar.
+  Sign-out calls `/api/auth/logout` then lands on the login screen.
+- **Shift purge**: `DELETE /api/drawers/:id` (admin only) removes a shift that never
+  happened; it refuses (`409 shift_has_payments`) while payments are attached.
+
+### Accounts on staging now
+
+Exactly two: `Mohamed Reda` (role `admin`, signs in with `morida12112000@gmail.com`,
+`admin@nexora.demo`, or the name) and `كاشير المحل` (role `sales`, no phone, signs in
+with `cashier@nexora.demo` or the name). The cashier password is in the vault entry
+"NEXORA CRM cashier (staging)"; a fresh copy link was issued to the user on
+2026-12-11. It was verified by signing out and back in as that account.
+
+### What happened to the old cashier account
+
+It vanished from the users table some time between its last successful sign-in and
+19:47 on 2026-12-11. Not a migration (migrations never touch `users` rows) and not
+this agent's cleanup (it only ever deleted the accounts it created). Around 17:54 the
+user himself deleted nine invoices one at a time from the owner session while testing
+the delete rules, so owner-session deletes in this workspace are real activity, not
+necessarily a fault. If an account disappears again, check who was signed in at that
+minute before assuming a bug.
+
 ## Notes for whoever picks this up
 
 - The Durable Object keeps a warm instance after a deploy: the first requests can hit

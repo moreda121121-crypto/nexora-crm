@@ -75,7 +75,6 @@ const NAV: { key: string; path: string; icon: string; perm: string }[] = [
   { key: "orders", path: "/orders", icon: "orders", perm: "view_finance" },
   { key: "products", path: "/products", icon: "store", perm: "view_finance" },
   { key: "users", path: "/users", icon: "users", perm: "manage_staff" },
-  { key: "staff", path: "/staff", icon: "staff", perm: "manage_staff" },
   { key: "trash", path: "/trash", icon: "trash", perm: "view_finance" },
 ];
 
