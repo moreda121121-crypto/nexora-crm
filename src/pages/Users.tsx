@@ -155,7 +155,7 @@ export default function Users() {
         {loading ? (
           <Spinner label={t("common.loading")} />
         ) : (
-          <table className="table">
+          <table className="table table-stack">
             <thead>
               <tr>
                 <th>{t("common.name")}</th>
@@ -174,8 +174,8 @@ export default function Users() {
                       <span>{row.title || ""}</span>
                     </div>
                   </td>
-                  <td className="cell-muted" dir="ltr">{row.phone || row.email}</td>
-                  <td>
+                  <td className="cell-muted" data-label={row.phone ? t("users.phone") : t("common.email")} dir="ltr">{row.phone || (String(row.email || "").includes("@local.invalid") ? "—" : row.email)}</td>
+                  <td data-label={t("users.role")}>
                     {can("manage_staff") ? (
                       <Select
                         value={row.role}
@@ -186,7 +186,7 @@ export default function Users() {
                       <Pill tone={ROLE_TONE[row.role] || "soft"}>{roleLabel(row.role)}</Pill>
                     )}
                   </td>
-                  <td>
+                  <td data-label={t("common.status")}>
                     <Pill tone={row.status === "active" ? "ok" : "danger"}>
                       {row.status === "active" ? t("users.active") : t("users.disabled")}
                     </Pill>

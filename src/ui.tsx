@@ -1,4 +1,5 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { initials } from "./api";
 
 // ── icons ───────────────────────────────────────────────────────────────────
@@ -200,7 +201,10 @@ export function Modal({
     };
   }, [open, onClose]);
   if (!open) return null;
-  return (
+  // Portalled to <body>: the page wrapper runs a rise animation, which makes it a
+  // stacking context, so an overlay left inside it lost to the sticky mobile bar
+  // (z-40) and the dialog title was clipped behind the bar at 390 wide.
+  return createPortal(
     <div className="modal-overlay" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
       <div className="modal" style={{ maxWidth: width }} role="dialog" aria-modal="true" aria-label={title}>
         <div className="modal-head">
@@ -213,7 +217,8 @@ export function Modal({
         <div className="modal-body">{children}</div>
         {footer ? <div className="modal-foot">{footer}</div> : null}
       </div>
-    </div>
+    </div>,
+    document.body
   );
 }
 

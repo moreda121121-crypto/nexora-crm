@@ -107,6 +107,17 @@ export function oneOf<T extends string>(value: unknown, allowed: readonly T[], f
   return allowed.includes(v) ? v : fallback;
 }
 
+// One number however it is typed. The country code (20), a leading 0, spaces,
+// dashes and a + all disappear, so 01129430899, 1129430899, +201129430899 and
+// "0112 943 0899" are the same person. Both the stored value and the typed value
+// go through this before they are compared or checked for a duplicate.
+export function normPhone(value: unknown): string {
+  let d = String(value ?? "").replace(/[^0-9]/g, "");
+  if (d.startsWith("00")) d = d.slice(2);
+  if (d.length >= 11 && d.startsWith("20")) d = d.slice(2);
+  return d.replace(/^0+/, "");
+}
+
 export function passwordProblem(password: string): string | null {
   if (password.length < 10) return "password_too_short";
   if (!/[a-zA-Z]/.test(password)) return "password_needs_letter";

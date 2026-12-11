@@ -1,6 +1,6 @@
 // NEXORA CRM — HTTP API (inbox, tasks, calendar, invoices, staff, profile, settings, orders, public API)
 import type { Env, Stmt } from "./db";
-import { clientIp, passwordProblem, rateLimit } from "./security";
+import { clientIp, normPhone, passwordProblem, rateLimit } from "./security";
 import {
   all, can, exec, fail, getSettings, hashPassword, json, nowIso, one, permissionsFor, redactSettings,
   requireUser, run, uid, type Ctx, type Route,
@@ -730,7 +730,11 @@ export const routes2: Route[] = [
       if (!email && !digits) email = "";
       if (digits && (digits.length < 9 || digits.length > 15)) return fail("phone_invalid", 422);
       if (digits) {
-        const samePhone = await one<any>(env, "SELECT id FROM users WHERE replace(replace(replace(phone,' ',''),'-',''),'+','') = ?", [digits]);
+        // Compared in normalised form, so +201129430899 and 01129430899 are the
+        // same number and cannot become two people.
+        const phoneKey = normPhone(digits);
+        const withPhone = await all<any>(env, "SELECT id, phone FROM users WHERE phone IS NOT NULL AND phone <> ''");
+        const samePhone = withPhone.find((u) => normPhone(u.phone) === phoneKey);
         if (samePhone) return fail("phone_taken", 409);
         // No address given: the row still needs one internally, and this one is
         // unreachable from outside, so the phone stays the only way in.
@@ -788,7 +792,9 @@ export const routes2: Route[] = [
         const digits = String(body.phone || "").replace(/[^0-9]/g, "");
         if (digits && (digits.length < 9 || digits.length > 15)) return fail("phone_invalid", 422);
         if (digits) {
-          const samePhone = await one<any>(env, "SELECT id FROM users WHERE replace(replace(replace(phone,' ',''),'-',''),'+','') = ? AND id <> ?", [digits, params.id]);
+          const phoneKey = normPhone(digits);
+          const withPhone = await all<any>(env, "SELECT id, phone FROM users WHERE phone IS NOT NULL AND phone <> '' AND id <> ?", [params.id]);
+          const samePhone = withPhone.find((u) => normPhone(u.phone) === phoneKey);
           if (samePhone) return fail("phone_taken", 409);
         }
         fields.push("phone = ?");

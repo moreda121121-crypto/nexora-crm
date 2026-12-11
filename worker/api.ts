@@ -2,7 +2,7 @@
 import type { Env, Stmt } from "./db";
 import { buildSeed, clearSeed } from "./seed";
 import { newRecoveryCodes, newTotpSecret, otpauthUrl, verifyTotp } from "./totp";
-import { CSRF_COOKIE, clearRateLimit, clientIp, csrfCookie, passwordProblem, randomToken, rateLimit, readCookie as readCsrfCookie } from "./security";
+import { CSRF_COOKIE, clearRateLimit, clientIp, csrfCookie, normPhone, passwordProblem, randomToken, rateLimit, readCookie as readCsrfCookie } from "./security";
 
 export type Ctx = {
   req: Request;
@@ -295,11 +295,17 @@ export const routes: Route[] = [
       // the same account, so changing a login never locks a person out.
       let user = await one<any>(env, "SELECT * FROM users WHERE lower(email) = ?", [email]);
       // A person can also sign in with the phone number the admin typed for
-      // them. Digits only, so spaces, dashes and a country code all match.
+      // them, in whatever shape they type it: 01129430899, 1129430899,
+      // +201129430899, or with spaces and dashes. Both sides are normalised
+      // first, so the country code and the leading 0 cannot keep anyone out.
       if (!user) {
-        const digits = String(body?.email || "").replace(/[^0-9]/g, "");
-        if (digits.length >= 9) {
-          user = await one<any>(env, "SELECT * FROM users WHERE replace(replace(replace(phone,' ',''),'-',''),'+','') = ?", [digits]);
+        const typedPhone = normPhone(body?.email);
+        if (typedPhone.length >= 7) {
+          const withPhone = await all<any>(env, "SELECT * FROM users WHERE phone IS NOT NULL AND phone <> ''");
+          const hits = withPhone.filter((u) => normPhone(u.phone) === typedPhone);
+          // Two rows on one number would be an ambiguous login: refuse rather
+          // than pick one, exactly like a duplicated name.
+          if (hits.length === 1) user = hits[0];
         }
       }
       if (!user) {
