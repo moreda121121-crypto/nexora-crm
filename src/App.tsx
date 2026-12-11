@@ -179,6 +179,11 @@ export default function App() {
     return <InvoicePrint id={printId} />;
   }
 
+  // every product's label on one sheet, same route family, no app chrome
+  if (path === "/print/labels" || path.startsWith("/print/labels?")) {
+    return <LabelPrint id="all" />;
+  }
+
   // barcode label route renders on its own, with no app chrome
   if (path.startsWith("/print/label/")) {
     const labelId = path.split("/print/label/")[1]?.split("?")[0] ?? "";
@@ -511,6 +516,9 @@ function Routes({ path, navigate, boot, can }: { path: string; navigate: (p: str
   if (clean.startsWith("/print/invoice/")) {
     const id = clean.replace("/print/invoice/", "");
     return <InvoicePrint id={id} />;
+  }
+  if (clean === "/print/labels") {
+    return <LabelPrint id="all" />;
   }
   if (clean.startsWith("/print/label/")) {
     const id = clean.replace("/print/label/", "");

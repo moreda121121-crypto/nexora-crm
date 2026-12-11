@@ -6,6 +6,8 @@ import { translate } from "../i18n";
 
 // Label geometry comes from the URL so one page serves every stock size:
 // /print/label/<id>?w=40&h=30&copies=2&auto=1
+// The whole catalogue at once is the same page with "all" where the id goes:
+// /print/labels?w=50&h=30 - one label per product, in catalogue order.
 const clamp = (value: number, min: number, max: number) => Math.min(max, Math.max(min, value));
 
 export default function LabelPrint({ id }: { id: string }) {
@@ -17,16 +19,25 @@ export default function LabelPrint({ id }: { id: string }) {
   const copies = clamp(Math.trunc(Number(params.get("copies") || 1)), 1, 20);
   const auto = params.get("auto") === "1";
 
-  const [product, setProduct] = useState<any>(null);
+  // One product, or every product when the route asks for the catalogue.
+  const [items, setItems] = useState<any[]>([]);
   const [error, setError] = useState("");
   const svgRefs = useRef<(SVGSVGElement | null)[]>([]);
+  const all = id === "all";
 
   useEffect(() => {
+    if (all) {
+      api
+        .get<any>("/api/products")
+        .then((res) => setItems(res.rows || res.products || []))
+        .catch(() => setError("not_found"));
+      return;
+    }
     api
       .get<any>(`/api/products/${id}`)
-      .then((res) => setProduct(res.product))
+      .then((res) => setItems([res.product]))
       .catch(() => setError("not_found"));
-  }, [id]);
+  }, [id, all]);
 
   useEffect(() => {
     document.documentElement.dir = locale === "ar" ? "rtl" : "ltr";
@@ -34,16 +45,18 @@ export default function LabelPrint({ id }: { id: string }) {
   }, [locale]);
 
   useEffect(() => {
-    if (!product) return;
+    if (!items.length) return;
     // A 203 DPI head needs about three dots per module and ten modules of quiet
     // zone on each side, so the module width is measured against the sticker
     // rather than fixed: the same code has to scan on 40 mm and on 80 mm.
     const padMm = 1.4 * (height / 30);
     const availMm = Math.max(10, width - padMm * 2);
     const barMm = Math.max(6, Math.min(height * 0.42, height - 12));
-    svgRefs.current.forEach((node) => {
+    svgRefs.current.forEach((node, index) => {
       if (!node) return;
-      const code = String(product.code || product.id);
+      const owner = items[Math.floor(index / copies)];
+      if (!owner) return;
+      const code = String(owner.code || owner.id);
       let modules = 100;
       try {
         JsBarcode(node, code, { format: "CODE128", displayValue: false, margin: 0, width: 1, height: 10 });
@@ -73,7 +86,7 @@ export default function LabelPrint({ id }: { id: string }) {
       const timer = window.setTimeout(() => window.print(), 600);
       return () => window.clearTimeout(timer);
     }
-  }, [product, auto]);
+  }, [items, auto, copies]);
 
   // Type scales with the label so a 70 x 40 mm sticker does not look empty.
   const k = height / 30;
@@ -102,11 +115,7 @@ export default function LabelPrint({ id }: { id: string }) {
   `;
 
   if (error) return <div style={{ padding: 40 }}>404</div>;
-  if (!product) return <div style={{ padding: 40 }}>{t("common.loading")}</div>;
-
-  const name = locale === "ar" && product.name_ar ? product.name_ar : product.name;
-  const secondName = locale === "ar" ? product.name : product.name_ar;
-  const sizes = (product.sizes || []).join(" · ");
+  if (!items.length) return <div style={{ padding: 40 }}>{t("common.loading")}</div>;
 
   return (
     <>
@@ -117,31 +126,40 @@ export default function LabelPrint({ id }: { id: string }) {
         </button>
         <span className="small muted">
           {width}×{height} mm · {copies} {t("label.copies")}
+          {all ? ` · ${items.length}` : ""}
         </span>
         <button className="btn btn-secondary btn-sm" onClick={() => window.close()}>
           {t("common.close")}
         </button>
       </div>
       <div className="label-sheet">
-        {Array.from({ length: copies }).map((_, index) => (
-          <div className="label" key={index}>
-            <div className="label-name">
-              {name}
-              {secondName ? <span>{secondName}</span> : null}
-            </div>
-            <div className="label-barcode">
-              <svg
-                ref={(node) => {
-                  svgRefs.current[index] = node;
-                }}
-              />
-            </div>
-            <div className="label-foot">
-              <span>{money(product.price, product.currency || "EGP", locale)}</span>
-            </div>
-            {sizes ? <div className="label-sizes">{sizes}</div> : null}
-          </div>
-        ))}
+        {items.flatMap((product, productIndex) =>
+          Array.from({ length: copies }).map((_, copyIndex) => {
+            const index = productIndex * copies + copyIndex;
+            const name = locale === "ar" && product.name_ar ? product.name_ar : product.name;
+            const secondName = locale === "ar" ? product.name : product.name_ar;
+            const sizes = (product.sizes || []).join(" · ");
+            return (
+              <div className="label" key={index}>
+                <div className="label-name">
+                  {name}
+                  {secondName ? <span>{secondName}</span> : null}
+                </div>
+                <div className="label-barcode">
+                  <svg
+                    ref={(node) => {
+                      svgRefs.current[index] = node;
+                    }}
+                  />
+                </div>
+                <div className="label-foot">
+                  <span>{money(product.price, product.currency || "EGP", locale)}</span>
+                </div>
+                {sizes ? <div className="label-sizes">{sizes}</div> : null}
+              </div>
+            );
+          })
+        )}
       </div>
     </>
   );

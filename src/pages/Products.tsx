@@ -520,6 +520,16 @@ export default function Products() {
             </Button>
           ) : null}
           {canEdit ? (
+            <Button
+              icon="printer"
+              onClick={() =>
+                window.open(`/print/labels?w=${labelW}&h=${labelH}&auto=1`, "_blank", "width=900,height=760")
+              }
+            >
+              {t("label.printAll")}
+            </Button>
+          ) : null}
+          {canEdit ? (
             <Button icon="plus" variant="primary" onClick={openNew}>
               {t("products.add")}
             </Button>

@@ -922,6 +922,7 @@ const en = {
   },
   label: {
     title: "Print label",
+    printAll: "اطبع ملصقات كل المنتجات",
     print: "Print",
     direct: "Print directly (USB)",
     size: "Label size",
@@ -1906,6 +1907,7 @@ const ar: Dict = {
   },
   label: {
     title: "طباعة باركود",
+    printAll: "Print every product label",
     print: "طباعة",
     direct: "طباعة مباشرة (USB)",
     size: "مقاس الاستيكر",

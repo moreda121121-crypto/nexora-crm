@@ -55,7 +55,7 @@ export default function Settings() {
   const editable = can("manage_settings");
   // The app ships with the shop's printed logo, so the card shows what will
   // print even before anything is uploaded. "none" means no logo at all.
-  const logoPreview = settings.receipt_logo === "none" ? "" : settings.receipt_logo || "/receipt-logo.png";
+  const logoPreview = settings.receipt_logo === "none" ? "" : settings.receipt_logo === "default" ? "/receipt-logo.png" : settings.receipt_logo || "";
   const channelRows = [
     { key: "whatsapp", label: "WhatsApp Business", connected: !!integrations?.meta?.whatsapp?.has_token },
     { key: "instagram", label: "Instagram DMs", connected: !!integrations?.meta?.instagram?.has_token },
@@ -426,10 +426,10 @@ export default function Settings() {
               </div>
             </Field>
             <Field label={t("settings.receiptTitleAr")}>
-              <Input value={settings.receipt_title_ar ?? "عمر أفندي"} disabled={!editable} onChange={(e) => setSettings({ ...settings, receipt_title_ar: e.target.value })} />
+              <Input value={settings.receipt_title_ar || ""} disabled={!editable} onChange={(e) => setSettings({ ...settings, receipt_title_ar: e.target.value })} />
             </Field>
             <Field label={t("settings.receiptTitleEn")}>
-              <Input value={settings.receipt_title_en ?? "OMAR EFFENDI QUALITY WEAR"} disabled={!editable} dir="ltr" onChange={(e) => setSettings({ ...settings, receipt_title_en: e.target.value })} />
+              <Input value={settings.receipt_title_en || ""} disabled={!editable} dir="ltr" onChange={(e) => setSettings({ ...settings, receipt_title_en: e.target.value })} />
             </Field>
             <Field label={t("settings.receiptCashier")}>
               <Input value={settings.receipt_cashier || ""} disabled={!editable} onChange={(e) => setSettings({ ...settings, receipt_cashier: e.target.value })} />
@@ -477,7 +477,7 @@ export default function Settings() {
             <Field label={t("settings.receiptFooter")} className="span-2">
               <Textarea
                 rows={3}
-                value={settings.receipt_footer ?? "دروج الاول: شارع مؤسسة الزكاة امام كوبري ابروج\nDokkan Adam 01119072247"}
+                value={settings.receipt_footer || ""}
                 disabled={!editable}
                 onChange={(e) => setSettings({ ...settings, receipt_footer: e.target.value })}
               />
