@@ -321,6 +321,12 @@ function Shell({
   const [menuOpen, setMenuOpen] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
   const [navOpen, setNavOpen] = useState(false);
+  // On a phone the drawer covers the page, so it has to close itself whenever
+  // the route changes, whatever was tapped to get there: a nav item, the
+  // workspace card, or the settings button at the foot.
+  useEffect(() => {
+    setNavOpen(false);
+  }, [path]);
   const menuRef = useClickOutside<HTMLDivElement>(() => setMenuOpen(false));
   const [counts, setCounts] = useState<{ unread: number; tasks: number }>({ unread: 0, tasks: 0 });
 
