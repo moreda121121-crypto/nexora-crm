@@ -226,7 +226,11 @@ export default function InvoicePrint({ id }: { id: string }) {
   // The printed logo ships with the app, so a fresh workspace already has a
   // complete receipt. An upload replaces it; "none" turns it off for good.
   const logoSetting = String(settings.receipt_logo ?? "");
-  const receiptLogo = logoSetting === "none" ? "" : logoSetting || DEFAULT_RECEIPT_LOGO;
+  // Every mark on this paper belongs to the shop that printed it. The bundled
+  // emblem is only what the shop that has always used this app already has
+  // stored as "default"; a place with no logo prints no logo rather than
+  // another shop's mark.
+  const receiptLogo = logoSetting === "none" ? "" : logoSetting === "default" ? DEFAULT_RECEIPT_LOGO : logoSetting;
   // A customer receipt names the person on the till, not the software.
   // Who is on the till is the person who created this invoice, not a name typed
   // into settings. A sale taken by the admin prints the admin's name, because
@@ -235,23 +239,25 @@ export default function InvoicePrint({ id }: { id: string }) {
   const receiptShift = String(settings.receipt_shift || "1");
   // The shop name on his documents is just عمر أفندي; the word شركة does not
   // appear on anything he hands a customer.
-  const receiptTitleAr = String(settings.receipt_title_ar || "عمر أفندي");
+  const receiptTitleAr = String(settings.receipt_title_ar || "");
   // The emblem already carries the name, so the printed Arabic name line is a
   // setting that ships off. A document that wants it back turns it on.
   const showReceiptName = String(settings.receipt_show_name || "0") === "1";
   const showReceiptNameEn = String(settings.receipt_show_name_en || "0") === "1";
   // The emblem he actually uses reads QUALITY WEAR, so the printed line matches
   // it rather than the old template's QUALITY WAY.
-  const receiptTitleEn = String(settings.receipt_title_en ?? "OMAR EFFENDI QUALITY WEAR");
-  const receiptShop = String(settings.receipt_shop || receiptTitleAr);
+  const receiptTitleEn = String(settings.receipt_title_en || "");
+  const receiptShop = String(settings.receipt_shop || receiptTitleAr || "");
+  // A tagline is the shop's own; with none set the line is simply absent.
+  const receiptTagline = String(settings.receipt_tagline || "");
   const receiptPhone = String(settings.receipt_phone || "");
-  const receiptFooterLines = String(
-    settings.receipt_footer ||
-      "دروج الاول: شارع مؤسسة الزكاة امام كوبري ابروج\nDokkan Adam 01119072247"
-  )
+  // Address and any other footer line are the shop's own; empty means the slip
+  // simply has no such line, never a line borrowed from another shop.
+  const receiptFooterLines = String(settings.receipt_footer || "")
     .split("\n")
     .map((line) => line.trim())
     .filter(Boolean);
+  const receiptThanks = receiptShop ? `شكراً لاختياركم ${receiptShop}` : "شكراً لاختياركم";
   const receiptStamp = (() => {
     const source = String(invoice.created_at || invoice.issue_date || "");
     const date = new Date(source);
@@ -395,8 +401,8 @@ export default function InvoicePrint({ id }: { id: string }) {
                   <div className="a4-crest">
                     {receiptLogo ? <img className="a4-logo" src={receiptLogo} alt="" /> : null}
                     {receiptTitleAr ? <div className="a4-wordmark">{receiptTitleAr}</div> : null}
-                    <div className="a4-wordmark-en">{receiptTitleEn || "OMAR EFFENDI"}</div>
-                    <div className="a4-quality">QUALITY WEAR</div>
+                    {receiptTitleEn ? <div className="a4-wordmark-en">{receiptTitleEn}</div> : null}
+                    {receiptTagline ? <div className="a4-quality">{receiptTagline}</div> : null}
                     <div className="a4-rule" />
                   </div>
 
@@ -462,12 +468,12 @@ export default function InvoicePrint({ id }: { id: string }) {
                     </div>
                   </div>
 
-                  <div className="a4-thanks">شكراً لاختياركم عمر أفندي</div>
+                  <div className="a4-thanks">{receiptThanks}</div>
                   <div className="a4-branch">{receiptFooterLines.join(" ")}</div>
                   {receiptPhone ? (
                     <div className="a4-phone" dir="ltr">{receiptPhone}</div>
                   ) : null}
-                  <div className="a4-pill">{receiptShop || "عمر أفندي"}</div>
+                  {receiptShop ? <div className="a4-pill">{receiptShop}</div> : null}
                 </div>
               </div>
             </div>
@@ -551,12 +557,12 @@ export default function InvoicePrint({ id }: { id: string }) {
                     </div>
                   </div>
                 </div>
-                <div className="r-thanks">شكراً لاختياركم عمر أفندي</div>
+                <div className="r-thanks">{receiptThanks}</div>
               <div className="r-footer">
                 {receiptFooterLines.map((line: string, index: number) => (
                   <div key={index}>{line}</div>
                 ))}
-                <div className="r-shop">{receiptShop}</div>
+                {receiptShop ? <div className="r-shop">{receiptShop}</div> : null}
                 {receiptPhone ? (
                   <div className="r-phone" dir="ltr">
                     {receiptPhone}

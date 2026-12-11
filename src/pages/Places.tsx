@@ -31,6 +31,10 @@ const copy = (locale: string) =>
         slugHint: "حروف إنجليزي صغيرة وأرقام وشرطات. هو اللي هيبقى في اللينك.",
         logo: "اللوغو",
         logoHint: "صورة PNG أو JPG. بتطلع في الإيصال وفي القايمة دي.",
+        address: "العنوان",
+        addressHint: "اختياري. بيطلع تحت الإيصال بدل أي عنوان تاني.",
+        phone: "التليفون",
+        phoneHint: "اختياري. بيطلع تحت الإيصال.",
         adminName: "اسم أول واحد يدخل",
         adminEmail: "إيميله",
         password: "كلمة المرور",
@@ -59,6 +63,10 @@ const copy = (locale: string) =>
         slugHint: "Lowercase letters, digits and dashes. This is what the link carries.",
         logo: "Logo",
         logoHint: "PNG or JPG. It shows on the receipt and in this list.",
+        address: "Address",
+        addressHint: "Optional. Prints under the receipt instead of any other address.",
+        phone: "Phone",
+        phoneHint: "Optional. Prints under the receipt.",
         adminName: "First person's name",
         adminEmail: "Their email",
         password: "Password",
@@ -84,7 +92,7 @@ export default function Places() {
   const [loading, setLoading] = useState(true);
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(false);
-  const [form, setForm] = useState({ name: "", slug: "", logo: "", adminName: "", adminEmail: "", password: "" });
+  const [form, setForm] = useState({ name: "", slug: "", logo: "", address: "", phone: "", adminName: "", adminEmail: "", password: "" });
   const [showPw, setShowPw] = useState(false);
   const fileRef = useRef<HTMLInputElement | null>(null);
 
@@ -133,13 +141,15 @@ export default function Places() {
         name: form.name.trim(),
         slug,
         logo: form.logo,
+        address: form.address,
+        phone: form.phone,
         adminName: form.adminName.trim(),
         adminEmail: form.adminEmail.trim(),
         password: form.password,
       });
       toast.push(c.saved, "ok");
       setOpen(false);
-      setForm({ name: "", slug: "", logo: "", adminName: "", adminEmail: "", password: "" });
+      setForm({ name: "", slug: "", logo: "", address: "", phone: "", adminName: "", adminEmail: "", password: "" });
       load();
     } catch (e: any) {
       const code = String(e?.code || "");
@@ -293,6 +303,12 @@ export default function Places() {
                 onChange={(e) => pickLogo(e.target.files?.[0])}
               />
             </div>
+          </Field>
+          <Field label={c.address} hint={c.addressHint}>
+            <Input value={form.address} onChange={(e) => setForm({ ...form, address: e.target.value })} />
+          </Field>
+          <Field label={c.phone} hint={c.phoneHint}>
+            <Input dir="ltr" value={form.phone} onChange={(e) => setForm({ ...form, phone: e.target.value })} />
           </Field>
           <Field label={c.adminName}>
             <Input value={form.adminName} onChange={(e) => setForm({ ...form, adminName: e.target.value })} />
