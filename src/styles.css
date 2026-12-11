@@ -997,9 +997,12 @@ html[dir="rtl"] @keyframes slideIn { from { transform: translateX(-24px); opacit
   --ring: 0 0 0 3px rgba(109, 59, 245, 0.18);
 }
 
+/* Opacity only, on purpose: a transform on the page wrapper would make it the
+   containing block for every fixed-position modal and toast inside it, and they
+   would land in the wrong place. The lift lives on the cards and rows instead. */
 @keyframes pageIn {
-  from { opacity: 0; transform: translateY(8px); }
-  to { opacity: 1; transform: none; }
+  from { opacity: 0; }
+  to { opacity: 1; }
 }
 .page-enter { animation: pageIn var(--t-slow) var(--ease-out) both; }
 
