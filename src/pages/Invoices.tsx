@@ -47,6 +47,10 @@ export default function Invoices({ id, till = false }: { id?: string; till?: boo
     issue_date: isoDay(new Date()),
     due_date: isoDay(new Date(Date.now() + 14 * 864e5)),
     status: "draft",
+    // How the customer is paying, and how much of it right now. Empty means the
+    // whole sale: a walk-in pays at the counter unless somebody types otherwise.
+    payment_method: "cash",
+    paid_amount: "",
     items: [{ description: "", qty: 1, unit_price: 0 }],
   });
 
@@ -151,11 +155,25 @@ export default function Invoices({ id, till = false }: { id?: string; till?: boo
         discount: amount,
         tax_rate: Number(form.tax_rate) || 0,
       });
+      // The money and the paper happen together: the invoice is saved, then the
+      // payment is recorded in the method he picked, which is what puts the cash
+      // in the drawer. A part payment leaves the invoice مسدد جزئي.
+      const dueTotal = Math.round((subtotalNow - amount + ((subtotalNow - amount) * (Number(form.tax_rate) || 0)) / 100) * 100) / 100;
+      const paidNow = String(form.paid_amount).trim() === "" ? dueTotal : Math.round(Number(form.paid_amount) * 100) / 100;
+      if (Number.isFinite(paidNow) && paidNow > 0) {
+        await api.post(`/api/invoices/${res.id}/payments`, {
+          amount: paidNow,
+          paid_at: isoDay(new Date()),
+          method: form.payment_method || "cash",
+          note: "",
+        });
+      }
       setCreating(false);
       setForm({
         ...form,
         discount: 0,
         discount_value: 0,
+        paid_amount: "",
         items: [{ description: "", qty: 1, unit_price: 0 }],
       });
       await load();
@@ -796,6 +814,27 @@ export default function Invoices({ id, till = false }: { id?: string; till?: boo
               value={form.status}
               onChange={(e) => setForm({ ...form, status: e.target.value })}
               options={["draft", "sent", "paid"].map((s) => ({ value: s, label: t(`invoices.${s}`) }))}
+            />
+          </Field>
+          <Field label={t("drawer.method")}>
+            <Select
+              value={form.payment_method || "cash"}
+              onChange={(e) => setForm({ ...form, payment_method: e.target.value })}
+              options={[
+                { value: "cash", label: t("invoices.payMethodCash") },
+                { value: "vodafone", label: t("invoices.payMethodVodafone") },
+                { value: "instapay", label: t("invoices.payMethodInstapay") },
+              ]}
+            />
+          </Field>
+          <Field label={t("invoices.paymentAmount")} hint={t("invoices.paidHint")}>
+            <Input
+              type="number"
+              step="0.01"
+              min="0"
+              value={form.paid_amount}
+              placeholder={String(total)}
+              onChange={(e) => setForm({ ...form, paid_amount: e.target.value })}
             />
           </Field>
           <Field label={t("invoices.issueDate")}>

@@ -354,7 +354,10 @@ export default function Staff() {
             <Input value={form.name || ""} onChange={(e) => setForm({ ...form, name: e.target.value })} autoFocus />
           </Field>
           <Field label={t("common.email")}>
-            <Input type="email" value={form.email || ""} disabled={!!editing?.id} onChange={(e) => setForm({ ...form, email: e.target.value })} />
+            {/* The address is the login. It stays editable so the owner can put
+                his real address on his own account, and the server refuses one
+                that already belongs to somebody else. */}
+            <Input type="email" value={form.email || ""} onChange={(e) => setForm({ ...form, email: e.target.value })} />
           </Field>
           <Field label={t("contacts.jobTitle")}>
             <Input value={form.title || ""} onChange={(e) => setForm({ ...form, title: e.target.value })} />

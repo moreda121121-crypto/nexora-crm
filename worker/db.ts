@@ -419,7 +419,7 @@ const SCHEMA_V2 = [
   `CREATE INDEX IF NOT EXISTS idx_users_token ON users(ics_token)`,
 ];
 
-const LATEST_VERSION = 11;
+const LATEST_VERSION = 12;
 
 // ── legacy tables (databases created before schema v2) ─────────────────────
 export const LEGACY_COLUMNS: Record<string, string[]> = {
@@ -478,6 +478,82 @@ const rebuild = (table: string, definition: string) => {
 };
 
 export const MIGRATIONS: Migration[] = [
+  {
+    // What the goods cost, and where the cash actually is. A purchase invoice
+    // brings stock in at a real unit cost, so the shop can say what it paid
+    // rather than only what it sells for. The drawer is the money that moved
+    // today, per user, in the three ways this shop takes money.
+    version: 12,
+    name: "cost_basis_purchases_and_drawer",
+    statements: [
+      "ALTER TABLE stock_movements ADD COLUMN unit_cost REAL DEFAULT 0",
+      "ALTER TABLE products ADD COLUMN cost_updated_at TEXT",
+      "ALTER TABLE invoices ADD COLUMN payment_method TEXT DEFAULT 'cash'",
+      "ALTER TABLE invoice_payments ADD COLUMN drawer_id TEXT",
+      `CREATE TABLE IF NOT EXISTS purchase_invoices (
+        id TEXT PRIMARY KEY,
+        number TEXT,
+        supplier TEXT NOT NULL,
+        supplier_phone TEXT,
+        issue_date TEXT NOT NULL,
+        currency TEXT DEFAULT 'EGP',
+        status TEXT NOT NULL DEFAULT 'unpaid',
+        payment_method TEXT,
+        total REAL NOT NULL DEFAULT 0,
+        paid REAL NOT NULL DEFAULT 0,
+        notes TEXT,
+        created_by TEXT,
+        created_at TEXT NOT NULL,
+        updated_at TEXT,
+        deleted_at TEXT,
+        deleted_by TEXT
+      )`,
+      `CREATE TABLE IF NOT EXISTS purchase_items (
+        id TEXT PRIMARY KEY,
+        purchase_id TEXT NOT NULL,
+        product_id TEXT,
+        description TEXT NOT NULL,
+        qty REAL NOT NULL,
+        unit_cost REAL NOT NULL,
+        position INTEGER NOT NULL DEFAULT 0
+      )`,
+      "CREATE INDEX IF NOT EXISTS idx_purchase_items_purchase ON purchase_items(purchase_id)",
+      "CREATE INDEX IF NOT EXISTS idx_purchase_invoices_date ON purchase_invoices(issue_date DESC)",
+      // One drawer per person per day: a logout and a login the same day must
+      // land on the same drawer, and a new day must not inherit yesterday's cash.
+      `CREATE TABLE IF NOT EXISTS drawers (
+        id TEXT PRIMARY KEY,
+        user_id TEXT NOT NULL,
+        day TEXT NOT NULL,
+        opening_cash REAL NOT NULL DEFAULT 0,
+        opened_at TEXT NOT NULL,
+        closed_at TEXT,
+        closed_by TEXT,
+        note TEXT
+      )`,
+      "CREATE UNIQUE INDEX IF NOT EXISTS idx_drawers_user_day ON drawers(user_id, day)",
+      `CREATE TABLE IF NOT EXISTS drawer_moves (
+        id TEXT PRIMARY KEY,
+        drawer_id TEXT NOT NULL,
+        user_id TEXT,
+        direction INTEGER NOT NULL,
+        method TEXT NOT NULL,
+        amount REAL NOT NULL,
+        reference_type TEXT,
+        reference_id TEXT,
+        note TEXT,
+        created_at TEXT NOT NULL
+      )`,
+      "CREATE INDEX IF NOT EXISTS idx_drawer_moves_drawer ON drawer_moves(drawer_id)",
+      "CREATE INDEX IF NOT EXISTS idx_drawer_moves_reference ON drawer_moves(reference_id)",
+      // The owner's account gets his real address, so the only login that can
+      // delete an invoice is a login he actually owns. It only happens while the
+      // placeholder is still in place and nobody else holds the address.
+      `UPDATE users SET email = 'morida12112000@gmail.com'
+         WHERE role = 'owner' AND lower(email) = 'admin@nexora.demo'
+           AND NOT EXISTS (SELECT 1 FROM users u2 WHERE lower(u2.email) = 'morida12112000@gmail.com')`,
+    ],
+  },
   {
     // Money in. المدفوع and المتبقي used to be a guess made from the status, so
     // the shop could not say when a payment came in or how much of it. Every

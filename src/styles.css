@@ -866,3 +866,122 @@ html[dir="rtl"] @keyframes slideIn { from { transform: translateX(-24px); opacit
 .pos-total { display: flex; align-items: baseline; gap: 10px; font-size: 13px; color: #6b6480; }
 .pos-total strong { font-size: 22px; color: #151220; }
 .pos-scanning { position: fixed; inset-block-end: 16px; inset-inline-end: 16px; }
+
+/* ── الخزنة and فواتير الشراء ────────────────────────────────────────────────
+   These two screens are where the shop's money is counted, so they lead with a
+   single dark panel that answers "how much is in the box" at a glance, then a
+   quiet ledger underneath. Same type scale, same radii, same purple as the
+   till, so they read as part of the product rather than a report bolted on. */
+.cash-hero {
+  position: relative;
+  overflow: hidden;
+  border-radius: 18px;
+  padding: 22px 24px 20px;
+  color: #fff;
+  background:
+    radial-gradient(120% 140% at 100% 0%, rgba(155, 107, 255, 0.55) 0%, rgba(76, 29, 149, 0) 58%),
+    linear-gradient(135deg, #2a1160 0%, #4c1d95 52%, #6d3bf5 100%);
+  box-shadow: 0 24px 48px -28px rgba(76, 29, 149, 0.75);
+}
+.cash-hero::after {
+  content: "";
+  position: absolute;
+  inset-inline-end: -60px;
+  inset-block-start: -80px;
+  width: 240px;
+  height: 240px;
+  border-radius: 50%;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+}
+.cash-hero-top { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; }
+.cash-hero-label { font-size: 12px; letter-spacing: 0.06em; text-transform: uppercase; color: rgba(255, 255, 255, 0.68); }
+.cash-hero-total {
+  font-size: 38px;
+  font-weight: 600;
+  letter-spacing: -0.02em;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.1;
+  margin-top: 6px;
+}
+.cash-hero-meta { font-size: 12.5px; color: rgba(255, 255, 255, 0.72); margin-top: 6px; }
+.cash-hero-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 6px 12px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 500;
+  background: rgba(255, 255, 255, 0.14);
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  backdrop-filter: blur(4px);
+}
+.cash-tiles {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+  margin-top: 20px;
+}
+.cash-tile {
+  border-radius: 14px;
+  padding: 13px 14px;
+  background: rgba(255, 255, 255, 0.1);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+}
+.cash-tile-name { display: flex; align-items: center; gap: 7px; font-size: 12.5px; color: rgba(255, 255, 255, 0.78); }
+.cash-tile-dot { width: 8px; height: 8px; border-radius: 50%; }
+.cash-tile-value {
+  margin-top: 7px;
+  font-size: 20px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.01em;
+}
+.cash-ledger { margin-top: 16px; border-radius: 16px; background: #fff; border: 1px solid var(--line); box-shadow: var(--shadow-sm); overflow: hidden; }
+.cash-ledger-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 14px 18px;
+  border-block-end: 1px solid var(--line);
+}
+.cash-ledger-head strong { font-size: 14px; }
+.cash-move { display: flex; align-items: center; gap: 14px; padding: 13px 18px; border-block-end: 1px solid var(--line); }
+.cash-move:last-child { border-block-end: 0; }
+.cash-move-icon {
+  width: 34px; height: 34px; border-radius: 10px;
+  display: inline-flex; align-items: center; justify-content: center;
+  background: var(--surface-2); color: var(--ink-2); flex: none;
+}
+.cash-move-main { flex: 1; min-width: 0; }
+.cash-move-title { font-size: 13.5px; font-weight: 500; color: var(--ink); }
+.cash-move-sub { font-size: 12px; color: var(--muted); margin-top: 2px; }
+.cash-move-amount { font-size: 15px; font-weight: 600; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.cash-in { color: var(--ok); }
+.cash-out { color: var(--danger); }
+
+.pur-strip { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; margin-bottom: 14px; }
+.pur-card {
+  border-radius: 16px;
+  padding: 16px 18px;
+  background: #fff;
+  border: 1px solid var(--line);
+  box-shadow: var(--shadow-sm);
+}
+.pur-card.accent {
+  background: linear-gradient(150deg, #f7f3ff 0%, #ffffff 70%);
+  border-color: #e6dcff;
+}
+.pur-card-label { font-size: 12px; color: var(--muted); display: flex; align-items: center; gap: 6px; }
+.pur-card-value { font-size: 22px; font-weight: 600; margin-top: 6px; font-variant-numeric: tabular-nums; letter-spacing: -0.01em; }
+.pur-line {
+  display: grid;
+  grid-template-columns: 1.6fr 1fr 90px 120px 40px;
+  gap: 8px;
+  align-items: end;
+  padding: 10px;
+  border-radius: 12px;
+  border: 1px solid var(--line);
+  margin-bottom: 8px;
+  background: #fcfbfe;
+}

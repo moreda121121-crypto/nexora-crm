@@ -6,6 +6,7 @@ import {
   requireUser, run, uid, type Ctx, type Route,
 } from "./api";
 import { audit, notify } from "./integrations";
+import { drawerMoveStmt, ensureDrawer, payMethod } from "./api6";
 
 const log = (env: Env, actorId: string | null, kind: string, subject: string, type = "", id = "") =>
   exec(env, "INSERT INTO activity (id,actor_id,kind,subject,entity_type,entity_id,created_at) VALUES (?,?,?,?,?,?,?)", [
@@ -475,11 +476,11 @@ export const routes2: Route[] = [
       const stockLines = lines.filter((line) => line.product_id && line.qty > 0);
       const movesStock = status !== "draft" && stockLines.length > 0;
       const statements: Stmt[] = [{
-        sql: `INSERT INTO invoices (id,number,contact_id,deal_id,issue_date,due_date,currency,status,tax_rate,discount,notes,stock_moved_at,created_at,updated_at,is_demo)
-              VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,0)`,
+        sql: `INSERT INTO invoices (id,number,contact_id,deal_id,issue_date,due_date,currency,status,tax_rate,discount,notes,stock_moved_at,created_at,updated_at,is_demo,payment_method)
+              VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,0,?)`,
         params: [id, number, body.contact_id || null, body.deal_id || null, body.issue_date || nowIso().slice(0, 10),
           body.due_date || null, body.currency || "EGP", status, Number(body.tax_rate ?? 0),
-          Number(body.discount ?? 0), body.notes || "", movesStock ? nowIso() : null, nowIso(), nowIso()],
+          Number(body.discount ?? 0), body.notes || "", movesStock ? nowIso() : null, nowIso(), nowIso(), payMethod(body.payment_method)],
       }];
       lines.forEach((it, i) => statements.push({
         sql: "INSERT INTO invoice_items (id,invoice_id,description,description_ar,qty,unit_price,position,product_id,variant) VALUES (?,?,?,?,?,?,?,?,?)",
@@ -518,6 +519,10 @@ export const routes2: Route[] = [
     handler: async ({ env, user, params, body }) => {
       requireUser({ env, user } as Ctx);
       if (!(await can(env, user, "manage_finance"))) return fail("forbidden", 403);
+      // Once an invoice is saved it belongs to the shop, not to whoever is
+      // standing at the till: changing or voiding it is the owner's decision.
+      // Staff still take payments and print, which are their own routes.
+      if (user.role !== "owner") return fail("invoice_locked", 409);
       const existing = await one<any>(env, "SELECT number, status, stock_moved_at FROM invoices WHERE id = ?", [params.id]);
       if (!existing) return fail("not_found", 404);
       const fields: string[] = [];
@@ -574,6 +579,9 @@ export const routes2: Route[] = [
     handler: async ({ env, user, params }) => {
       requireUser({ env, user } as Ctx);
       if (!(await can(env, user, "manage_finance"))) return fail("forbidden", 403);
+      // Only the owner removes an invoice. Anyone else gets a refusal they can
+      // read, not a silent no-op.
+      if (user.role !== "owner") return fail("owner_only", 403);
       await run(env, [
         { sql: "UPDATE invoices SET deleted_at = ?, deleted_by = ? WHERE id = ?", params: [nowIso(), user.id, params.id] },
       ]);
@@ -596,14 +604,21 @@ export const routes2: Route[] = [
       const amount = Math.round(Number(body?.amount ?? 0) * 100) / 100;
       if (!Number.isFinite(amount) || amount <= 0) return fail("amount_required", 422);
       const paidAt = String(body?.paid_at || "").trim() || nowIso();
-      const method = ["cash", "card", "other"].includes(String(body?.method)) ? String(body.method) : "cash";
+      const method = payMethod(body?.method);
       const payId = uid("pay");
+      const drawer = await ensureDrawer(env, user.id);
       const before = await invoiceMoney(env, params.id);
       if (!before) return fail("not_found", 404);
       const statements: Stmt[] = [{
-        sql: "INSERT INTO invoice_payments (id,invoice_id,amount,paid_at,method,note,created_by,created_at) VALUES (?,?,?,?,?,?,?,?)",
-        params: [payId, params.id, amount, paidAt, method, String(body?.note ?? ""), user.id, nowIso()],
-      }];
+        sql: "INSERT INTO invoice_payments (id,invoice_id,amount,paid_at,method,note,created_by,created_at,drawer_id) VALUES (?,?,?,?,?,?,?,?,?)",
+        params: [payId, params.id, amount, paidAt, method, String(body?.note ?? ""), user.id, nowIso(), drawer?.id ?? null],
+      },
+      // The money lands in the drawer of the person who took it, on the day they
+      // took it, in the method the customer actually used.
+      drawerMoveStmt({
+        drawerId: String(drawer?.id || ""), userId: user.id, direction: 1, method, amount,
+        referenceType: "invoice_payment", referenceId: payId, note: String(invoice.number || ""),
+      })];
       // An invoice that was marked paid before payments existed has no rows and
       // already counts its whole total as collected. The first payment on one of
       // those gets the rest recorded beside it, so the sums stay true instead of
@@ -646,7 +661,12 @@ export const routes2: Route[] = [
       if (!(await can(env, user, "manage_finance"))) return fail("forbidden", 403);
       const invoice = await one<any>(env, "SELECT id, number, status FROM invoices WHERE id = ?", [params.id]);
       if (!invoice) return fail("not_found", 404);
-      await exec(env, "DELETE FROM invoice_payments WHERE id = ? AND invoice_id = ?", [params.paymentId, params.id]);
+      await run(env, [
+        { sql: "DELETE FROM invoice_payments WHERE id = ? AND invoice_id = ?", params: [params.paymentId, params.id] },
+        // A removed payment takes its money out of the drawer too, so the cash
+        // figure on the drawer screen is never larger than the till says.
+        { sql: "DELETE FROM drawer_moves WHERE reference_type = 'invoice_payment' AND reference_id = ?", params: [params.paymentId] },
+      ]);
       const after = await invoiceMoney(env, params.id);
       if (!after) return fail("not_found", 404);
       const status = paymentStatus(after.paid, after.totals.total, String(invoice.status));
@@ -717,6 +737,16 @@ export const routes2: Route[] = [
       const values: unknown[] = [];
       for (const key of ["name", "name_ar", "title", "title_ar", "role", "team_id", "manager_id", "quota_monthly", "status", "phone"]) {
         if (body?.[key] !== undefined) { fields.push(`${key} = ?`); values.push(body[key]); }
+      }
+      // An address is a login: it is unique across the workspace, so a second
+      // account can never be created on the owner's own email.
+      if (body?.email !== undefined) {
+        const email = String(body.email || "").trim().toLowerCase();
+        if (!email || !email.includes("@")) return fail("email_invalid");
+        const clash = await one<any>(env, "SELECT id FROM users WHERE lower(email) = ? AND id <> ?", [email, params.id]);
+        if (clash) return fail("email_taken", 409);
+        fields.push("email = ?");
+        values.push(email);
       }
       if (body?.password) {
         if (String(body.password).length < 8) return fail("password_too_short");
@@ -809,6 +839,33 @@ export const routes2: Route[] = [
     },
   },
   // ── profile ──────────────────────────────────────────────────────────────
+  {
+    // His own account, edited by him: the address is the login, so it stays
+    // unique across the workspace and cannot be taken by a second account.
+    method: "PATCH",
+    path: "/api/profile",
+    handler: async ({ env, user, body }) => {
+      requireUser({ env, user } as Ctx);
+      const fields: string[] = [];
+      const values: unknown[] = [];
+      for (const key of ["name", "name_ar", "phone"]) {
+        if (body?.[key] !== undefined) { fields.push(`${key} = ?`); values.push(body[key]); }
+      }
+      if (body?.email !== undefined) {
+        const email = String(body.email || "").trim().toLowerCase();
+        if (!email || !email.includes("@")) return fail("email_invalid");
+        const clash = await one<any>(env, "SELECT id FROM users WHERE lower(email) = ? AND id <> ?", [email, user.id]);
+        if (clash) return fail("email_taken", 409);
+        fields.push("email = ?");
+        values.push(email);
+      }
+      if (!fields.length) return fail("nothing_to_update");
+      values.push(user.id);
+      await exec(env, `UPDATE users SET ${fields.join(", ")} WHERE id = ?`, values);
+      await audit(env, user.id, "profile.update", "user", user.id, fields.join(", "));
+      return json({ ok: true });
+    },
+  },
   {
     method: "GET",
     path: "/api/profile",
