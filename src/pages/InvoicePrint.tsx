@@ -257,7 +257,10 @@ export default function InvoicePrint({ id }: { id: string }) {
     const date = new Date(source);
     if (Number.isNaN(date.getTime())) return fmtDate(invoice.issue_date, locale);
     const pad = (n: number) => String(n).padStart(2, "0");
-    return `${pad(date.getDate())}/${pad(date.getMonth() + 1)}/${date.getFullYear()} ${pad(date.getHours())}:${pad(date.getMinutes())}`;
+    // Wrapped in an LTR isolate: the slip is Arabic, and without it the date and
+    // the time swap places on the paper ("20:45 11/12/2026" instead of
+    // "11/12/2026 20:45"), which reads backwards to the person holding it.
+    return `\u2066${pad(date.getDate())}/${pad(date.getMonth() + 1)}/${date.getFullYear()} ${pad(date.getHours())}:${pad(date.getMinutes())}\u2069`;
   })();
 
   const go = async (fmt: "a4" | "thermal") => {

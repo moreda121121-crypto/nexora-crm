@@ -93,7 +93,9 @@ export const routes7: Route[] = [
         const statements: Stmt[] = [{
           sql: "INSERT INTO users (id,name,email,password_hash,role,title,status,hue,created_at,is_demo) VALUES (?,?,?,?,?,?,?,?,?,0)",
           params: [userId, adminName, adminEmail, await hashPassword(password), "admin", "", "active", 265, nowIso()],
-        }, setting("workspace_name", name)];
+        }, setting("workspace_name", name),
+          // Arabic first, the way he wants every screen of a new shop to open.
+          setting("default_locale", "ar")];
         if (logo) statements.push(setting("receipt_logo", logo));
         await run(placeEnv, statements);
       } catch (err) {

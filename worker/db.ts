@@ -960,6 +960,21 @@ function addMissingColumns(sql: SqlStorage) {
       }
     }
   }
+  // The shift columns arrived by rebuilding the drawers table, and a rebuild
+  // cannot be replayed on a fresh database, so they are added directly here.
+  for (const statement of [
+    "ALTER TABLE drawers ADD COLUMN shift_no INTEGER",
+    "ALTER TABLE drawers ADD COLUMN counted_json TEXT",
+    "ALTER TABLE drawers ADD COLUMN expected_json TEXT",
+  ]) {
+    try {
+      sql.exec(statement);
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      if (/duplicate column name/i.test(message)) continue;
+      throw err;
+    }
+  }
 }
 
 export class Database {
