@@ -782,6 +782,18 @@ export const routes2: Route[] = [
   },
   {
     method: "DELETE",
+    path: "/api/staff/:id/aliases/:email",
+    handler: async ({ env, user, params }) => {
+      requireUser({ env, user } as Ctx);
+      if (!(await can(env, user, "manage_staff"))) return fail("forbidden", 403);
+      const email = decodeURIComponent(String(params.email || "")).toLowerCase();
+      await exec(env, "DELETE FROM login_aliases WHERE lower(email) = ? AND user_id = ?", [email, params.id]);
+      await audit(env, user.id, "staff.alias_remove", "user", params.id, `alias ${email} removed`);
+      return json({ ok: true });
+    },
+  },
+  {
+    method: "DELETE",
     path: "/api/staff/:id",
     handler: async ({ env, user, params }) => {
       requireUser({ env, user } as Ctx);
