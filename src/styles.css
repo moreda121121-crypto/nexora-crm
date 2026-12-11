@@ -1112,3 +1112,51 @@ html[dir="rtl"] .table tbody tr:hover { box-shadow: inset -2px 0 0 var(--purple)
   .modal { max-width: calc(100vw - 24px) !important; }
   .modal-overlay { padding: 4vh 12px 24px; }
 }
+
+/* ── الكاشير: the shift strip, the change, and a thumb-sized form ─────────── */
+.till-shift {
+  border-radius: 16px;
+  padding: 12px 14px;
+  margin-bottom: 12px;
+  background: linear-gradient(140deg, #f7f3ff 0%, #ffffff 65%);
+  border: 1px solid #e8dfff;
+  box-shadow: var(--shadow-sm);
+}
+.till-shift-head { display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--ink-2); }
+.till-shift-tiles { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; margin-top: 10px; }
+.till-shift-tile {
+  background: #fff;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  padding: 8px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.till-shift-tile span { font-size: 11.5px; color: var(--muted); }
+.till-shift-tile strong { font-size: 15px; font-variant-numeric: tabular-nums; }
+.till-change {
+  margin-top: 10px;
+  padding: 10px 14px;
+  border-radius: 12px;
+  background: var(--ok-tint);
+  color: var(--ok);
+  font-size: 14px;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}
+.till-change strong { font-size: 17px; font-variant-numeric: tabular-nums; }
+.till-newcust { display: grid; grid-template-columns: 1.2fr 1fr auto; gap: 8px; align-items: center; }
+
+@media (max-width: 760px) {
+  /* Fingers, not cursors: 46px targets and a 16px field so iOS never zooms. */
+  .page .input, .page select, .page input, .page textarea { height: 46px; font-size: 16px; }
+  .page .btn { height: 44px; }
+  .page .btn-sm { height: 34px; font-size: 13px; }
+  .till-shift-tiles { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .till-shift-tile strong { font-size: 13.5px; }
+  .till-newcust { grid-template-columns: minmax(0, 1fr); }
+  .till-newcust .btn { width: 100%; }
+  .inv-item-row { grid-template-columns: minmax(0, 1fr) !important; }
+}

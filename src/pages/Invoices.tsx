@@ -17,7 +17,6 @@ export default function Invoices({ id, till = false }: { id?: string; till?: boo
   const [data, setData] = useState<any>(null);
   const [detail, setDetail] = useState<any>(null);
   const [loading, setLoading] = useState(true);
-  const [creating, setCreating] = useState<boolean>(till);
   const [pdfBusy, setPdfBusy] = useState(false);
   const [shareBusy, setShareBusy] = useState(false);
   const [sendBusy, setSendBusy] = useState(false);
@@ -29,6 +28,12 @@ export default function Invoices({ id, till = false }: { id?: string; till?: boo
   // with the balance as the placeholder, because that is the usual case: the
   // customer pays what is left.
   const [pay, setPay] = useState<any>({ amount: "", paid_at: isoDay(new Date()), method: "cash", note: "" });
+  // The person at the counter is also the person whose drawer this is, so the
+  // till shows the day's three balances and opens the drawer if it is not there
+  // yet. It never writes to it: only a saved sale or purchase does that.
+  const [shift, setShift] = useState<any>(null);
+  const [newCust, setNewCust] = useState<any>({ name: "", phone: "" });
+  const [custBusy, setCustBusy] = useState(false);
   const [payBusy, setPayBusy] = useState(false);
   // The archive search a shop uses every day: a customer's name, their phone, or
   // an invoice number. It reads the rows already loaded, so it answers as he
@@ -66,6 +71,42 @@ export default function Invoices({ id, till = false }: { id?: string; till?: boo
   useEffect(() => {
     load();
   }, []);
+
+  useEffect(() => {
+    if (!till) return;
+    api.get<any>("/api/drawer").then(setShift).catch(() => setShift(null));
+  }, [till]);
+
+  // A customer who is not in the book yet is two fields and one tap, right where
+  // the cashier already is, instead of a trip to جهات الاتصال and back.
+  const addCustomer = async () => {
+    const name = String(newCust.name || "").trim();
+    if (!name) {
+      toast.push(t("invoices.customerNameRequired"), "error");
+      return;
+    }
+    setCustBusy(true);
+    try {
+      const res = await api.post<any>("/api/contacts", {
+        name,
+        phone: String(newCust.phone || "").trim(),
+        relationship: "customer",
+        source: "الكاشير",
+      });
+      const list = await api.get<any>("/api/contacts");
+      setContacts(list.rows || []);
+      if (res?.contact?.id) setForm((prev: any) => ({ ...prev, contact_id: res.contact.id }));
+      setContactQuery(name);
+      setNewCust({ name: "", phone: "" });
+      toast.push(t("invoices.customerAdded"), "ok");
+    } catch {
+      toast.push(t("error.generic"), "error");
+    } finally {
+      setCustBusy(false);
+    }
+  };
+
+  const methodLabel = (m: string) => t(`invoices.payMethod${m.charAt(0).toUpperCase()}${m.slice(1)}`);
 
   useEffect(() => {
     if (id) api.get<any>(`/api/invoices/${id}`).then(setDetail).catch(() => setDetail(null));
@@ -168,7 +209,6 @@ export default function Invoices({ id, till = false }: { id?: string; till?: boo
           note: "",
         });
       }
-      setCreating(false);
       setForm({
         ...form,
         discount: 0,
@@ -416,6 +456,8 @@ export default function Invoices({ id, till = false }: { id?: string; till?: boo
   const discountAmount = disc.amount;
   const tax = ((subtotal - discountAmount) * Number(form.tax_rate || 0)) / 100;
   const total = subtotal - discountAmount + tax;
+  // What the cashier hands back when the customer pays with a note.
+  const change = Math.max(0, Math.round((Number(form.paid_amount || 0) - total) * 100) / 100);
 
   // The same fields are the till page and, for anything that still opens in a
   // sheet, the sheet's body. One definition, so they can never drift apart.
@@ -429,6 +471,26 @@ export default function Invoices({ id, till = false }: { id?: string; till?: boo
               onChange={(e) => setContactQuery(e.target.value)}
             />
           </Field>
+          {contactQuery.trim() && filteredContacts.length === 0 ? (
+            <Field label={t("invoices.newCustomer")} className="span-2">
+              <div className="till-newcust">
+                <Input
+                  value={newCust.name}
+                  placeholder={t("common.name")}
+                  onChange={(e) => setNewCust({ ...newCust, name: e.target.value })}
+                />
+                <Input
+                  dir="ltr"
+                  value={newCust.phone}
+                  placeholder={t("drawer.phone")}
+                  onChange={(e) => setNewCust({ ...newCust, phone: e.target.value })}
+                />
+                <Button icon="plus" loading={custBusy} onClick={addCustomer}>
+                  {t("common.add")}
+                </Button>
+              </div>
+            </Field>
+          ) : null}
           <Field label={t("invoices.customer")}>
             <Select
               value={form.contact_id || ""}
@@ -1052,7 +1114,29 @@ export default function Invoices({ id, till = false }: { id?: string; till?: boo
             <p className="page-sub">{t("invoices.tillSub")}</p>
           </div>
         </div>
+        {shift ? (
+          <div className="till-shift">
+            <div className="till-shift-head">
+              <Icon name="drawer" size={15} />
+              <strong>{t("drawer.title")}</strong>
+              <span className="muted small">{fmtDate(shift.drawer?.day, locale)}</span>
+            </div>
+            <div className="till-shift-tiles">
+              {["cash", "vodafone", "instapay"].map((m) => (
+                <div className="till-shift-tile" key={m}>
+                  <span>{methodLabel(m)}</span>
+                  <strong>{money(Number(shift.totals?.[m] || 0), "EGP", locale)}</strong>
+                </div>
+              ))}
+            </div>
+          </div>
+        ) : null}
         <div className="card" style={{ paddingBottom: 18 }}>{formFields}</div>
+        {change > 0 ? (
+          <div className="till-change">
+            {t("invoices.changeDue")}: <strong>{money(change, form.currency || currency, locale)}</strong>
+          </div>
+        ) : null}
         <div className="till-bar">
           <div className="till-bar-total">
             <span>{t("common.total")}</span>
@@ -1106,6 +1190,9 @@ export default function Invoices({ id, till = false }: { id?: string; till?: boo
           </p>
         </div>
         <div className="page-actions">
+          <Button icon="plus" variant="primary" onClick={() => navigate("/pos")}>
+            {t("invoices.newTitle")}
+          </Button>
           <div style={{ width: 280 }}>
             <Input
               value={q}
@@ -1163,22 +1250,6 @@ export default function Invoices({ id, till = false }: { id?: string; till?: boo
         )}
       </div>
 
-      <Modal
-        open={creating}
-        onClose={() => setCreating(false)}
-        title={t("invoices.newTitle")}
-        width={720}
-        footer={
-          <>
-            <Button onClick={() => setCreating(false)}>{t("common.cancel")}</Button>
-            <Button variant="primary" onClick={create}>
-              {locale === "ar" ? "طبع" : "Print"}
-            </Button>
-          </>
-        }
-      >
-        {formFields}
-      </Modal>
     </>
   );
 }
