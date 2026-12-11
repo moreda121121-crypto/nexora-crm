@@ -114,6 +114,21 @@ export const routes6: Route[] = [
     },
   },
   {
+    // A wrong entry has to be removable, or the drawer stops being true. Only
+    // the owner does it, and the removal is written to the activity log.
+    method: "DELETE",
+    path: "/api/drawer/moves/:id",
+    handler: async ({ env, user, params }) => {
+      requireUser({ env, user } as Ctx);
+      if (user.role !== "owner") return fail("owner_only", 403);
+      const move = await one<any>(env, "SELECT * FROM drawer_moves WHERE id = ?", [params.id]);
+      if (!move) return fail("not_found", 404);
+      await exec(env, "DELETE FROM drawer_moves WHERE id = ?", [params.id]);
+      await audit(env, user.id, "drawer.move_delete", "drawer", String(move.drawer_id), `${move.direction > 0 ? "in" : "out"} ${move.amount} ${move.method} removed`);
+      return json({ ok: true, totals: await drawerTotals(env, String(move.drawer_id)) });
+    },
+  },
+  {
     method: "GET",
     path: "/api/drawers",
     handler: async ({ env, user }) => {

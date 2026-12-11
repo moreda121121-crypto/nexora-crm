@@ -1006,6 +1006,12 @@ export const routes3: Route[] = [
       const statements: Stmt[] = [];
       if (params.entity === "invoices") {
         statements.push({ sql: "DELETE FROM invoice_items WHERE invoice_id = ?", params: [params.id] });
+        // The drawer lines those payments wrote go with them, so a purged
+        // invoice cannot leave cash behind in today's drawer.
+        statements.push({
+          sql: "DELETE FROM drawer_moves WHERE reference_type = 'invoice_payment' AND reference_id IN (SELECT id FROM invoice_payments WHERE invoice_id = ?)",
+          params: [params.id],
+        });
         // A payment row that outlived its invoice would still be counted by any
         // report that sums payments, so purging the invoice takes them with it.
         statements.push({ sql: "DELETE FROM invoice_payments WHERE invoice_id = ?", params: [params.id] });
