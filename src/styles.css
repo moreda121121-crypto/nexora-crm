@@ -1214,3 +1214,64 @@ html[dir="rtl"] .table tbody tr:hover { box-shadow: inset -2px 0 0 var(--purple)
 @media (max-width: 760px) {
   .table select { min-width: 108px; font-size: 14px; }
 }
+
+/* الخزنة at every width: the three balances sit inside the panel, never past
+   the edge. Three across when there is room, then two plus one, then one. */
+.cash-hero { min-width: 0; max-width: 100%; }
+.cash-hero-top { flex-wrap: wrap; }
+.cash-hero-total { overflow-wrap: anywhere; }
+.cash-tiles { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
+.cash-tile, .cash-tile-name { min-width: 0; }
+.cash-tile-name > span:last-child, .cash-tile-value { overflow-wrap: anywhere; }
+@media (max-width: 1080px) {
+  .cash-tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .cash-tiles > :last-child { grid-column: 1 / -1; }
+}
+@media (max-width: 760px) {
+  .cash-tiles { grid-template-columns: minmax(0, 1fr) !important; }
+  .cash-tiles > :last-child { grid-column: auto; }
+}
+.cash-move { display: flex; gap: 10px; align-items: center; padding: 12px 16px; border-block-start: 1px solid var(--line); min-width: 0; }
+.cash-move-main { min-width: 0; flex: 1 1 auto; }
+.cash-move-title, .cash-move-sub { overflow-wrap: anywhere; }
+.cash-move-amount { flex: 0 0 auto; font-variant-numeric: tabular-nums; }
+
+/* the count step before a shift closes */
+.count-grid { display: grid; gap: 6px; }
+.count-head, .count-row { display: grid; grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr) minmax(0, 1fr) minmax(0, 0.9fr); gap: 8px; align-items: center; }
+.count-head { font-size: 12px; color: #6b7280; padding-bottom: 4px; }
+.count-method { display: flex; align-items: center; gap: 7px; min-width: 0; }
+.count-num, .count-diff { font-variant-numeric: tabular-nums; }
+.count-diff.is-zero, .count-diff.is-over { color: #1f9d6b; }
+.count-diff.is-short { color: #d62b2b; }
+@media (max-width: 560px) {
+  .count-head { display: none; }
+  .count-row { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+  .count-row .count-method { grid-column: 1 / -1; }
+}
+
+/* the shift report document */
+.shift-doc { background: #fff; color: #111; font-size: 12px; line-height: 1.5; padding: 8mm 6mm; max-width: 210mm; margin: 0 auto; }
+.shift-head { text-align: center; border-block-end: 1px dashed #999; padding-bottom: 6px; margin-bottom: 6px; }
+.shift-brand { font-weight: 700; letter-spacing: 0.18em; font-size: 11px; }
+.shift-title { font-weight: 700; font-size: 15px; margin-top: 2px; }
+.shift-sub { font-size: 11px; color: #444; }
+.shift-meta { width: 100%; border-collapse: collapse; margin-bottom: 6px; }
+.shift-meta td { padding: 2px 0; font-size: 11px; }
+.shift-meta td:first-child { color: #555; width: 30%; }
+.shift-section { font-weight: 700; margin: 8px 0 3px; font-size: 12px; border-block-end: 1px solid #ddd; padding-bottom: 2px; }
+.shift-table { width: 100%; border-collapse: collapse; }
+.shift-table th, .shift-table td { padding: 3px 2px; font-size: 11px; text-align: start; border-block-end: 1px dotted #ddd; }
+.shift-table .num { text-align: end; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.shift-table .shift-total td { font-weight: 700; border-block-start: 1px solid #999; }
+.shift-foot { margin-top: 10px; display: flex; justify-content: space-between; font-size: 11px; color: #333; }
+.shift-actions { margin-top: 14px; text-align: center; }
+.shift-actions button { padding: 8px 18px; border-radius: 8px; border: 1px solid #6d3bf5; background: #6d3bf5; color: #fff; font: inherit; }
+body.print-thermal .shift-doc { width: 72mm; max-width: 72mm; padding: 2mm 2mm 4mm; font-size: 11px; }
+body.print-thermal .shift-table th, body.print-thermal .shift-table td { font-size: 10px; }
+body.print-a4 .shift-doc { width: 190mm; }
+@media print {
+  .shift-actions { display: none !important; }
+  .shift-doc { padding: 0; }
+  body.print-thermal .shift-doc { width: 72mm; max-width: 72mm; }
+}

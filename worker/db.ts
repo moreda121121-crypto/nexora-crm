@@ -419,7 +419,7 @@ const SCHEMA_V2 = [
   `CREATE INDEX IF NOT EXISTS idx_users_token ON users(ics_token)`,
 ];
 
-const LATEST_VERSION = 14;
+const LATEST_VERSION = 17;
 
 // ── legacy tables (databases created before schema v2) ─────────────────────
 export const LEGACY_COLUMNS: Record<string, string[]> = {
@@ -493,6 +493,52 @@ const rebuild = (table: string, definition: string) => {
 };
 
 export const MIGRATIONS: Migration[] = [
+  {
+    // Closing a shift: a drawer now carries a shift number, what the person
+    // counted, and what the system expected. One open drawer per person at a
+    // time (the day index went away because a shop can run two shifts in a
+    // day), and a closed one is never reopened.
+    version: 17,
+    name: "shift_close",
+    // The drawer table is rebuilt rather than altered in place: the old build
+    // had a one-row-per-person-per-day unique index, and a shop can run two
+    // shifts in a day. One open drawer per person is the rule now.
+    statements: [
+      `CREATE TABLE IF NOT EXISTS drawers_v17 (
+        id TEXT PRIMARY KEY,
+        user_id TEXT NOT NULL,
+        day TEXT NOT NULL,
+        opening_cash REAL NOT NULL DEFAULT 0,
+        opened_at TEXT NOT NULL,
+        closed_at TEXT,
+        closed_by TEXT,
+        note TEXT,
+        shift_no INTEGER,
+        counted_json TEXT,
+        expected_json TEXT
+      )`,
+      `INSERT OR IGNORE INTO drawers_v17 (id,user_id,day,opening_cash,opened_at,closed_at,closed_by,note)
+         SELECT id,user_id,day,opening_cash,opened_at,closed_at,closed_by,note FROM drawers`,
+      "DROP INDEX IF EXISTS idx_drawers_user_day",
+      "DROP TABLE IF EXISTS drawers",
+      "ALTER TABLE drawers_v17 RENAME TO drawers",
+      "CREATE UNIQUE INDEX IF NOT EXISTS idx_drawers_open ON drawers(user_id) WHERE closed_at IS NULL",
+      "UPDATE drawers SET shift_no = 1 WHERE shift_no IS NULL",
+    ],
+  },
+  {
+    // The three levels, written down once and enforced by the server: admin is
+    // everything, people and the technical screens included; owner (المدير) runs
+    // the business and its money but cannot manage people or reach the technical
+    // screens; sales is the counter. An older workspace had merged the two top
+    // levels together, so this replaces the stored map instead of adding to it:
+    // a level that lost a power must actually lose it.
+    version: 15,
+    name: "three_levels_enforced",
+    statements: [
+      `UPDATE settings SET value = '{"admin":["view_all","edit_records","delete_records","manage_staff","manage_settings","manage_system","manage_finance","view_finance","assign_records","restore_records","hard_delete","manage_products"],"owner":["view_all","edit_records","delete_records","manage_settings","manage_finance","view_finance","assign_records","restore_records","manage_products"],"sales":["view_all","edit_records","manage_finance"],"manager":["view_all","edit_records","delete_records","manage_settings","manage_finance","view_finance","assign_records","restore_records","manage_products"],"agent":["view_all","edit_records","manage_finance"],"viewer":["view_all"]}' WHERE key = 'role_permissions'`,
+    ],
+  },
   {
     // A login is an address someone types, and people type the one they learnt.
     // Aliases let an account answer to more than one without a second account.

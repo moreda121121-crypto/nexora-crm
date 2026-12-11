@@ -39,7 +39,9 @@ export default function Users() {
   const [loading, setLoading] = useState(true);
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(false);
-  const [created, setCreated] = useState<{ email: string; password: string } | null>(null);
+  // A password is never shown back, so a reset is a field the admin types into
+  // rather than a generated value on screen.
+  const [reset, setReset] = useState<{ user: any; password: string } | null>(null);
   const [form, setForm] = useState<any>({ name: "", phone: "", password: "", role: "sales" });
 
   const load = async () => {
@@ -67,18 +69,23 @@ export default function Users() {
     if (digits.length < 9) return toast.push(t("users.phoneInvalid"), "error");
     setBusy(true);
     try {
-      const res = await api.post<any>("/api/staff", {
+      await api.post<any>("/api/staff", {
         name: form.name,
         phone: digits,
         role: form.role,
-        password: form.password || undefined,
+        password: form.password,
       });
-      setCreated({ email: digits, password: res?.password || form.password });
       setOpen(false);
       setForm({ name: "", phone: "", password: "", role: "sales" });
       await load();
+      toast.push(t("users.saved"), "ok");
     } catch (e: any) {
-      toast.push(e.code === "phone_taken" ? t("users.phoneTaken") : t("error.generic"), "error");
+      const msg =
+        e.code === "name_taken" ? t("users.nameTaken")
+        : e.code === "phone_taken" ? t("users.phoneTaken")
+        : e.code === "password_too_short" ? t("users.passwordHint")
+        : t("error.generic");
+      toast.push(msg, "error");
     } finally {
       setBusy(false);
     }
@@ -103,14 +110,18 @@ export default function Users() {
     }
   };
 
-  const resetPassword = async (row: any) => {
+  const saveReset = async () => {
+    if (!reset) return;
+    if (reset.password.length < 8) return toast.push(t("users.passwordHint"), "error");
+    setBusy(true);
     try {
-      const password = `Nexora-${Math.random().toString(36).slice(2, 8)}${Math.floor(Math.random() * 90 + 10)}`;
-      await api.patch(`/api/staff/${row.id}`, { password });
-      setCreated({ email: row.email, password });
+      await api.patch(`/api/staff/${reset.user.id}`, { password: reset.password });
+      setReset(null);
       toast.push(t("users.passwordReset"), "ok");
     } catch {
       toast.push(t("error.generic"), "error");
+    } finally {
+      setBusy(false);
     }
   };
 
@@ -173,7 +184,7 @@ export default function Users() {
                   <td style={{ textAlign: "end" }}>
                     {can("manage_staff") ? (
                       <div style={{ display: "inline-flex", gap: 6 }}>
-                        <Button icon="key" variant="ghost" onClick={() => resetPassword(row)}>
+                        <Button icon="key" variant="ghost" onClick={() => setReset({ user: row, password: "" })}>
                           {t("users.resetPassword")}
                         </Button>
                         {row.id !== boot?.me?.id ? (
@@ -240,7 +251,7 @@ export default function Users() {
         {/* Four fields, exactly as he asked: name, phone, level, password. The
             phone is the login, so it is the one that has to be unique. */}
         <div className="form-grid">
-          <Field label={t("common.name")}>
+          <Field label={t("common.name")} hint={t("users.nameHint")}>
             <Input autoFocus value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} />
           </Field>
           <Field label={t("users.phone")} hint={t("users.phoneHint")}>
@@ -266,17 +277,26 @@ export default function Users() {
       </Modal>
 
       <Modal
-        open={!!created}
-        onClose={() => setCreated(null)}
+        open={!!reset}
+        onClose={() => setReset(null)}
         title={t("users.passwordTitle")}
         width={460}
-        footer={<Button variant="primary" onClick={() => setCreated(null)}>{t("common.done")}</Button>}
+        footer={
+          <div style={{ display: "flex", gap: 8, justifyContent: "flex-end" }}>
+            <Button variant="ghost" onClick={() => setReset(null)}>{t("common.cancel")}</Button>
+            <Button icon="check" variant="primary" loading={busy} onClick={saveReset}>{t("common.save")}</Button>
+          </div>
+        }
       >
         <p className="small muted">{t("users.passwordBody")}</p>
-        <div className="cred-box">
-          <div><span>{t("users.phone")}</span><code dir="ltr">{created?.email}</code></div>
-          <div><span>{t("users.password")}</span><code dir="ltr">{created?.password}</code></div>
-        </div>
+        <Field label={t("users.password")} hint={t("users.passwordHint")}>
+          <Input
+            dir="ltr"
+            autoComplete="new-password"
+            value={reset?.password || ""}
+            onChange={(e) => setReset(reset ? { ...reset, password: e.target.value } : null)}
+          />
+        </Field>
       </Modal>
     </>
   );

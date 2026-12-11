@@ -97,7 +97,7 @@ export default function Login({ mode, onDone }: { mode: "setup" | "login"; onDon
                 </Field>
               </>
             ) : null}
-            <Field label={locale === "ar" ? "الإيميل أو رقم التليفون" : "Email or phone number"}>
+            <Field label={locale === "ar" ? "الاسم أو رقم التليفون أو الإيميل" : "Name, phone number or email"}>
               <Input
                 type="text"
                 value={email}

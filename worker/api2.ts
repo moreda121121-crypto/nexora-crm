@@ -530,7 +530,7 @@ export const routes2: Route[] = [
       // Once an invoice is saved it belongs to the shop, not to whoever is
       // standing at the till: changing or voiding it is the owner's decision.
       // Staff still take payments and print, which are their own routes.
-      if (user.role !== "owner") return fail("invoice_locked", 409);
+      if (user.role !== "owner" && user.role !== "admin") return fail("invoice_locked", 409);
       const existing = await one<any>(env, "SELECT number, status, stock_moved_at FROM invoices WHERE id = ?", [params.id]);
       if (!existing) return fail("not_found", 404);
       const fields: string[] = [];
@@ -589,7 +589,7 @@ export const routes2: Route[] = [
       if (!(await can(env, user, "manage_finance"))) return fail("forbidden", 403);
       // Only the owner removes an invoice. Anyone else gets a refusal they can
       // read, not a silent no-op.
-      if (user.role !== "owner") return fail("owner_only", 403);
+      if (user.role !== "owner" && user.role !== "admin") return fail("owner_only", 403);
       await run(env, [
         { sql: "UPDATE invoices SET deleted_at = ?, deleted_by = ? WHERE id = ?", params: [nowIso(), user.id, params.id] },
       ]);
@@ -722,6 +722,9 @@ export const routes2: Route[] = [
       const digits = String(body?.phone || "").replace(/[^0-9]/g, "");
       let email = String(body?.email || "").trim().toLowerCase();
       if (!name) return fail("invalid_input");
+      // The name is the login now, so it has to point at one person.
+      const sameName = await one<any>(env, "SELECT id FROM users WHERE lower(trim(name)) = lower(trim(?))", [name]);
+      if (sameName) return fail("name_taken", 409);
       if (!email && digits.length < 9) return fail("phone_invalid", 422);
       if (digits && (digits.length < 9 || digits.length > 15)) return fail("phone_invalid", 422);
       if (digits) {
@@ -734,7 +737,7 @@ export const routes2: Route[] = [
       if (!email.includes("@")) return fail("invalid_input");
       const existing = await one<any>(env, "SELECT id FROM users WHERE lower(email) = ?", [email]);
       if (existing) return fail("email_taken", 409);
-      const password = String(body?.password || "") || `Nexora-${Math.random().toString(36).slice(2, 8)}${Math.floor(Math.random() * 90 + 10)}`;
+      const password = String(body?.password || "");
       const pwProblem = passwordProblem(password);
       if (pwProblem) return fail(pwProblem);
       const id = uid("usr");
@@ -745,7 +748,8 @@ export const routes2: Route[] = [
         Number(body?.quota_monthly ?? 0), "active", digits || body?.phone || "", Math.floor(Math.random() * 60) + 230, nowIso(),
       ]);
       await log(env, user.id, "staff", `added ${name} as ${body?.role || "agent"}`, "user", id);
-      return json({ id, password });
+      // Never echoed back: it went in hashed and cannot be read out again.
+      return json({ id });
     },
   },
   {
@@ -756,7 +760,7 @@ export const routes2: Route[] = [
       if (!(await can(env, user, "manage_staff"))) return fail("forbidden", 403);
       const target = await one<any>(env, "SELECT * FROM users WHERE id = ?", [params.id]);
       if (!target) return fail("not_found", 404);
-      if (target.role === "owner" && user.role !== "owner") return fail("forbidden", 403);
+      if (target.role === "owner" && user.role !== "owner" && user.role !== "admin") return fail("forbidden", 403);
       const fields: string[] = [];
       const values: unknown[] = [];
       for (const key of ["name", "name_ar", "title", "title_ar", "role", "team_id", "manager_id", "quota_monthly", "status", "phone"]) {
@@ -781,6 +785,12 @@ export const routes2: Route[] = [
         }
         fields.push("phone = ?");
         values.push(digits);
+      }
+      if (body?.name !== undefined) {
+        const name = String(body.name || "").trim();
+        if (!name) return fail("invalid_input");
+        const clash = await one<any>(env, "SELECT id FROM users WHERE lower(trim(name)) = lower(trim(?)) AND id <> ?", [name, params.id]);
+        if (clash) return fail("name_taken", 409);
       }
       if (body?.password) {
         if (String(body.password).length < 8) return fail("password_too_short");
@@ -893,7 +903,7 @@ export const routes2: Route[] = [
     handler: async ({ env, user, params, body }) => {
       requireUser({ env, user } as Ctx);
       if (!(await can(env, user, "manage_staff"))) return fail("forbidden", 403);
-      if (params.role === "owner" && user.role !== "owner") return fail("forbidden", 403);
+      if (params.role === "owner" && user.role !== "owner" && user.role !== "admin") return fail("forbidden", 403);
       const settings = await getSettings(env);
       const map = JSON.parse(settings.role_permissions || "{}");
       if (!map[params.role]) return fail("unknown_role", 404);

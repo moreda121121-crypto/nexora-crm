@@ -33,14 +33,27 @@ export const shopDay = (when?: string) => {
 // same row, and a new day starts a new one at zero rather than inheriting cash
 // somebody else counted yesterday.
 export async function ensureDrawer(env: Env, userId: string, when?: string) {
-  const day = shopDay(when);
-  const existing = await one<any>(env, "SELECT * FROM drawers WHERE user_id = ? AND day = ?", [userId, day]);
-  if (existing) return existing;
+  // A shift, not a calendar day: one open drawer per person. Closing a shift
+  // leaves it closed for good, and the next sale or the next sign-in opens a
+  // fresh one at zero with the next shift number.
+  const open = await one<any>(env, "SELECT * FROM drawers WHERE user_id = ? AND closed_at IS NULL ORDER BY opened_at DESC", [userId]);
+  if (open) return open;
+  const last = await one<any>(env, "SELECT MAX(shift_no) AS n FROM drawers WHERE user_id = ?", [userId]);
+  const shiftNo = Number(last?.n || 0) + 1;
+  const id = uid("drw");
   await run(env, [{
-    sql: "INSERT OR IGNORE INTO drawers (id,user_id,day,opening_cash,opened_at) VALUES (?,?,?,?,?)",
-    params: [uid("drw"), userId, day, 0, nowIso()],
+    sql: "INSERT INTO drawers (id,user_id,day,opening_cash,opened_at,shift_no) VALUES (?,?,?,?,?,?)",
+    params: [id, userId, shopDay(when), 0, nowIso(), shiftNo],
   }]);
-  return one<any>(env, "SELECT * FROM drawers WHERE user_id = ? AND day = ?", [userId, day]);
+  return one<any>(env, "SELECT * FROM drawers WHERE id = ?", [id]);
+}
+
+// The shift a person is looking at: the open one, or the last one they closed.
+export async function currentDrawer(env: Env, userId: string) {
+  const open = await one<any>(env, "SELECT * FROM drawers WHERE user_id = ? AND closed_at IS NULL ORDER BY opened_at DESC", [userId]);
+  if (open) return { drawer: open, closed: false };
+  const last = await one<any>(env, "SELECT * FROM drawers WHERE user_id = ? ORDER BY opened_at DESC LIMIT 1", [userId]);
+  return { drawer: last, closed: !!last };
 }
 
 export async function drawerTotals(env: Env, drawerId: string) {
@@ -83,12 +96,26 @@ export const routes6: Route[] = [
     path: "/api/drawer",
     handler: async ({ env, user }) => {
       requireUser({ env, user } as Ctx);
-      const drawer = await ensureDrawer(env, user.id);
+      // Reading the drawer never opens a shift: after a close it has to read as
+      // closed until somebody starts the next one.
+      const { drawer, closed } = await currentDrawer(env, user.id);
+      if (!drawer) return json({ drawer: null, closed: false, totals: { cash: 0, vodafone: 0, instapay: 0 }, moves: [] });
       const totals = await drawerTotals(env, drawer.id);
       const moves = await all<any>(env, `SELECT m.*, u.name AS user_name FROM drawer_moves m
           LEFT JOIN users u ON u.id = m.user_id
         WHERE m.drawer_id = ? ORDER BY m.created_at DESC LIMIT 200`, [drawer.id]);
-      return json({ drawer, totals, moves });
+      return json({ drawer, closed, totals, moves });
+    },
+  },
+  {
+    method: "POST",
+    path: "/api/drawers/open",
+    handler: async ({ env, user }) => {
+      requireUser({ env, user } as Ctx);
+      if (!(await can(env, user, "manage_finance"))) return fail("forbidden", 403);
+      const drawer = await ensureDrawer(env, user.id);
+      await audit(env, user.id, "drawer.open", "drawer", drawer.id, `shift ${drawer.shift_no} opened`);
+      return json({ ok: true, drawer });
     },
   },
   {
@@ -120,7 +147,7 @@ export const routes6: Route[] = [
     path: "/api/drawer/moves/:id",
     handler: async ({ env, user, params }) => {
       requireUser({ env, user } as Ctx);
-      if (user.role !== "owner") return fail("owner_only", 403);
+      if (user.role !== "owner" && user.role !== "admin") return fail("owner_only", 403);
       const move = await one<any>(env, "SELECT * FROM drawer_moves WHERE id = ?", [params.id]);
       if (!move) return fail("not_found", 404);
       await exec(env, "DELETE FROM drawer_moves WHERE id = ?", [params.id]);
@@ -147,14 +174,116 @@ export const routes6: Route[] = [
     path: "/api/drawers/:id/close",
     handler: async ({ env, user, params, body }) => {
       requireUser({ env, user } as Ctx);
-      if (user.role !== "owner" && !(await can(env, user, "manage_finance"))) return fail("forbidden", 403);
+      if (!(await can(env, user, "manage_finance"))) return fail("forbidden", 403);
       const drawer = await one<any>(env, "SELECT * FROM drawers WHERE id = ?", [params.id]);
       if (!drawer) return fail("not_found", 404);
-      await exec(env, "UPDATE drawers SET closed_at = ?, closed_by = ?, note = ? WHERE id = ?", [
-        nowIso(), user.id, String(body?.note ?? drawer.note ?? ""), params.id,
+      // A shift closes once. Pressing again finds it closed instead of counting
+      // the same cash a second time.
+      if (drawer.closed_at) return fail("shift_closed", 409);
+      // Your own shift is yours to close. Somebody else's is a management act.
+      if (String(drawer.user_id) !== String(user.id) && user.role !== "owner" && user.role !== "admin") {
+        return fail("owner_only", 403);
+      }
+      // He cannot close without saying what he counted, in each of the three.
+      const counted: Record<string, number> = {};
+      for (const m of PAY_METHODS) {
+        const raw = body?.counted ? body.counted[m] : undefined;
+        if (raw === undefined || raw === null || raw === "" || !Number.isFinite(Number(raw)) || Number(raw) < 0) {
+          return fail("count_required", 422);
+        }
+        counted[m] = Math.round(Number(raw) * 100) / 100;
+      }
+      const expected = await drawerTotals(env, drawer.id);
+      const difference: Record<string, number> = {};
+      for (const m of PAY_METHODS) difference[m] = Math.round((counted[m] - Number(expected[m] || 0)) * 100) / 100;
+      await exec(env, "UPDATE drawers SET closed_at = ?, closed_by = ?, note = ?, counted_json = ?, expected_json = ? WHERE id = ?", [
+        nowIso(), user.id, String(body?.note ?? drawer.note ?? ""), JSON.stringify(counted), JSON.stringify(expected), params.id,
       ]);
-      await audit(env, user.id, "drawer.close", "drawer", params.id, "drawer closed");
-      return json({ ok: true, totals: await drawerTotals(env, params.id) });
+      await audit(env, user.id, "drawer.close", "drawer", params.id, `shift ${drawer.shift_no} closed`);
+      return json({ ok: true, id: params.id, shift_no: drawer.shift_no, expected, counted, difference });
+    },
+  },
+  {
+    // One shift, as paper: who opened it, who closed it, what was sold in it,
+    // what should be in the box and what the person actually counted.
+    method: "GET",
+    path: "/api/drawers/:id/report",
+    handler: async ({ env, user, params }) => {
+      requireUser({ env, user } as Ctx);
+      const drawer = await one<any>(env, `SELECT d.*, o.name AS opened_by_name, c.name AS closed_by_name
+        FROM drawers d LEFT JOIN users o ON o.id = d.user_id LEFT JOIN users c ON c.id = d.closed_by
+        WHERE d.id = ?`, [params.id]);
+      if (!drawer) return fail("not_found", 404);
+      if (String(drawer.user_id) !== String(user.id) && user.role !== "owner" && user.role !== "admin") {
+        return fail("owner_only", 403);
+      }
+      const totals = await drawerTotals(env, drawer.id);
+      const moves = await all<any>(env, `SELECT m.*, u.name AS user_name FROM drawer_moves m
+          LEFT JOIN users u ON u.id = m.user_id WHERE m.drawer_id = ? ORDER BY m.created_at`, [drawer.id]);
+      const invoices = await all<any>(env, `SELECT p.id, p.amount, p.method, p.paid_at, p.created_by, u.name AS user_name,
+          i.number, i.status
+        FROM invoice_payments p LEFT JOIN invoices i ON i.id = p.invoice_id LEFT JOIN users u ON u.id = p.created_by
+        WHERE p.drawer_id = ? ORDER BY p.paid_at`, [drawer.id]);
+      const byMethod: Record<string, number> = { cash: 0, vodafone: 0, instapay: 0 };
+      for (const row of invoices) {
+        const m = String(row.method || "cash");
+        byMethod[m] = Math.round((Number(byMethod[m] || 0) + Number(row.amount || 0)) * 100) / 100;
+      }
+      const sales = Math.round(invoices.reduce((sum: number, r: any) => sum + Number(r.amount || 0), 0) * 100) / 100;
+      return json({
+        drawer, totals,
+        counted: JSON.parse(drawer.counted_json || "{}"),
+        expected: JSON.parse(drawer.expected_json || "{}"),
+        moves, invoices, byMethod, sales,
+        invoiceCount: invoices.length,
+      });
+    },
+  },
+  {
+    // A spreadsheet a shop can read: one row per invoice in the shift, then the
+    // summary per method with expected, counted and the difference.
+    method: "GET",
+    path: "/api/drawers/:id/shift.xls",
+    handler: async ({ env, user, params }) => {
+      requireUser({ env, user } as Ctx);
+      const drawer = await one<any>(env, `SELECT d.*, o.name AS opened_by_name, c.name AS closed_by_name
+        FROM drawers d LEFT JOIN users o ON o.id = d.user_id LEFT JOIN users c ON c.id = d.closed_by
+        WHERE d.id = ?`, [params.id]);
+      if (!drawer) return fail("not_found", 404);
+      if (String(drawer.user_id) !== String(user.id) && user.role !== "owner" && user.role !== "admin") {
+        return fail("owner_only", 403);
+      }
+      const invoices = await all<any>(env, `SELECT p.amount, p.method, p.paid_at, u.name AS user_name, i.number
+        FROM invoice_payments p LEFT JOIN invoices i ON i.id = p.invoice_id LEFT JOIN users u ON u.id = p.created_by
+        WHERE p.drawer_id = ? ORDER BY p.paid_at`, [drawer.id]);
+      const expected = JSON.parse(drawer.expected_json || "{}");
+      const counted = JSON.parse(drawer.counted_json || "{}");
+      const cell = (v: any) => String(v ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;");
+      const rows: string[] = [];
+      rows.push(`<tr><td colspan="6"><b>تقرير وردية ${cell(drawer.shift_no)}</b></td></tr>`);
+      rows.push(`<tr><td>فتحها</td><td>${cell(drawer.opened_by_name)}</td><td>${cell(drawer.opened_at)}</td></tr>`);
+      rows.push(`<tr><td>قفلها</td><td>${cell(drawer.closed_by_name || "")}</td><td>${cell(drawer.closed_at || "")}</td></tr>`);
+      rows.push(`<tr><td>عدد الفواتير</td><td>${invoices.length}</td><td></td></tr>`);
+      rows.push("<tr><td></td><td></td><td></td></tr>");
+      rows.push("<tr><td><b>فاتورة</b></td><td><b>التاريخ</b></td><td><b>الكاشير</b></td><td><b>الطريقة</b></td><td><b>المدفوع</b></td><td><b>الطريقة</b></td></tr>");
+      for (const r of invoices) {
+        rows.push(`<tr><td>${cell(r.number)}</td><td>${cell(r.paid_at)}</td><td>${cell(r.user_name)}</td><td>${cell(r.method)}</td><td>${cell(r.amount)}</td><td>${cell(r.amount)}</td></tr>`);
+      }
+      rows.push("<tr><td></td><td></td><td></td></tr>");
+      rows.push("<tr><td><b>الطريقة</b></td><td><b>المتوقع</b></td><td><b>المعدود</b></td><td><b>الفرق</b></td></tr>");
+      for (const m of PAY_METHODS) {
+        const exp = Number(expected[m] || 0), cnt = Number(counted[m] || 0);
+        rows.push(`<tr><td>${cell(m)}</td><td>${exp}</td><td>${cnt}</td><td>${Math.round((cnt - exp) * 100) / 100}</td></tr>`);
+      }
+      const html = `<html dir="rtl"><head><meta charset="utf-8"></head><body><table border="1">${rows.join("")}</table></body></html>`;
+      return new Response(html, {
+        status: 200,
+        headers: {
+          "content-type": "application/vnd.ms-excel; charset=utf-8",
+          "content-disposition": `attachment; filename="shift-${drawer.shift_no || 1}.xls"`,
+          "cache-control": "no-store",
+        },
+      });
     },
   },
   // ── purchases: goods in, at what they cost ───────────────────────────────
@@ -312,7 +441,7 @@ export const routes6: Route[] = [
     path: "/api/purchases/:id",
     handler: async ({ env, user, params, query }) => {
       requireUser({ env, user } as Ctx);
-      if (user.role !== "owner") return fail("owner_only", 403);
+      if (user.role !== "owner" && user.role !== "admin") return fail("owner_only", 403);
       const purchase = await one<any>(env, "SELECT * FROM purchase_invoices WHERE id = ?", [params.id]);
       if (!purchase) return fail("not_found", 404);
       // ?hard=1 is the owner clearing a mistake out for good: the lines, the

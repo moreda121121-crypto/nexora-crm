@@ -1001,7 +1001,7 @@ export const routes3: Route[] = [
     path: "/api/records/:entity/:id/hard",
     handler: async ({ env, user, params }) => {
       requireUser({ env, user } as Ctx);
-      if (user.role !== "owner") return fail("owner_only", 403);
+      if (user.role !== "owner" && user.role !== "admin") return fail("owner_only", 403);
       const table = RECORD_TABLES[params.entity];
       if (!table) return fail("unknown_entity", 404);
       const statements: Stmt[] = [];
@@ -1038,7 +1038,8 @@ export const routes3: Route[] = [
     path: "/api/backup",
     handler: async ({ env, user }) => {
       requireUser({ env, user } as Ctx);
-      if (user.role !== "owner") return fail("owner_only", 403);
+      // A full dump of the workspace is a technical power: the top level only.
+      if (user.role !== "admin") return fail("owner_only", 403);
       const payload = await buildBackupPayload(env);
       return new Response(JSON.stringify(payload, null, 2), {
         status: 200,
@@ -1055,7 +1056,7 @@ export const routes3: Route[] = [
     path: "/api/restore",
     handler: async ({ env, user, body }) => {
       requireUser({ env, user } as Ctx);
-      if (user.role !== "owner") return fail("owner_only", 403);
+      if (user.role !== "admin") return fail("owner_only", 403);
       if (body?.format !== "nexora-backup") return fail("invalid_backup");
       const tables = body?.tables || {};
       const incomingUsers = Array.isArray(tables.users) ? tables.users : [];
@@ -1113,7 +1114,7 @@ export const routes3: Route[] = [
     path: "/api/backups",
     handler: async ({ env, user }) => {
       requireUser({ env, user } as Ctx);
-      if (user.role !== "owner") return fail("owner_only", 403);
+      if (user.role !== "owner" && user.role !== "admin") return fail("owner_only", 403);
       const rows = await all<any>(
         env,
         "SELECT id, kind, created_at, size_bytes FROM backups ORDER BY created_at DESC LIMIT 40"
@@ -1136,7 +1137,7 @@ export const routes3: Route[] = [
     path: "/api/backups/run",
     handler: async ({ env, user, query }) => {
       requireUser({ env, user } as Ctx);
-      if (user.role !== "owner") return fail("owner_only", 403);
+      if (user.role !== "owner" && user.role !== "admin") return fail("owner_only", 403);
       const limit = await rateLimit(env, `backup-run:${user.id}`, 6, 3600);
       if (!limit.allowed) return fail("too_many_requests", 429);
       const kind = String(query.get("kind") || "manual");
@@ -1155,7 +1156,7 @@ export const routes3: Route[] = [
     path: "/api/backups/:id",
     handler: async ({ env, user, params }) => {
       requireUser({ env, user } as Ctx);
-      if (user.role !== "owner") return fail("owner_only", 403);
+      if (user.role !== "owner" && user.role !== "admin") return fail("owner_only", 403);
       const row = await one<any>(env, "SELECT * FROM backups WHERE id = ?", [params.id]);
       if (!row) return fail("not_found", 404);
       return new Response(row.tables_json, {
@@ -1173,7 +1174,7 @@ export const routes3: Route[] = [
     path: "/api/backups/:id/restore",
     handler: async ({ env, user, params }) => {
       requireUser({ env, user } as Ctx);
-      if (user.role !== "owner") return fail("owner_only", 403);
+      if (user.role !== "owner" && user.role !== "admin") return fail("owner_only", 403);
       const row = await one<any>(env, "SELECT tables_json, kind FROM backups WHERE id = ?", [params.id]);
       if (!row) return fail("not_found", 404);
       if (row.kind === "audit") return fail("audit_export_not_restorable");
@@ -1188,7 +1189,7 @@ export const routes3: Route[] = [
     path: "/api/backups/:id",
     handler: async ({ env, user, params }) => {
       requireUser({ env, user } as Ctx);
-      if (user.role !== "owner") return fail("owner_only", 403);
+      if (user.role !== "owner" && user.role !== "admin") return fail("owner_only", 403);
       await exec(env, "DELETE FROM backups WHERE id = ?", [params.id]);
       return json({ ok: true });
     },

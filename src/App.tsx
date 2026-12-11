@@ -16,6 +16,7 @@ const DrawerPage = lazy(() => import("./pages/DrawerPage"));
 const Purchases = lazy(() => import("./pages/Purchases"));
 const Users = lazy(() => import("./pages/Users"));
 const LabelPrint = lazy(() => import("./pages/LabelPrint"));
+const ShiftPrint = lazy(() => import("./pages/ShiftPrint"));
 const Orders = lazy(() => import("./pages/Orders"));
 const Products = lazy(() => import("./pages/Products"));
 const POS = lazy(() => import("./pages/POS"));
@@ -177,6 +178,11 @@ export default function App() {
   if (path.startsWith("/print/label/")) {
     const labelId = path.split("/print/label/")[1]?.split("?")[0] ?? "";
     return <LabelPrint id={labelId} />;
+  }
+
+  // the shift report prints on its own, like an invoice does
+  if (path.startsWith("/print/shift/")) {
+    return <ShiftPrint />;
   }
 
   // public invoice link (no auth)
@@ -493,6 +499,9 @@ function Routes({ path, navigate, boot, can }: { path: string; navigate: (p: str
   if (clean.startsWith("/print/label/")) {
     const id = clean.replace("/print/label/", "");
     return <LabelPrint id={id} />;
+  }
+  if (clean.startsWith("/print/shift/")) {
+    return <ShiftPrint />;
   }
   const parts = clean.split("/").filter(Boolean);
   switch (parts[0]) {

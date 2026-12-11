@@ -306,6 +306,16 @@ export const routes: Route[] = [
         const alias = await one<any>(env, "SELECT user_id FROM login_aliases WHERE lower(email) = ?", [email]);
         if (alias) user = await one<any>(env, "SELECT * FROM users WHERE id = ?", [String(alias.user_id)]);
       }
+      // And by the name on the record, which is what he types now. A name is
+      // unique at creation, and a legacy duplicate never signs in by name: the
+      // match has to be exactly one person before it is allowed.
+      if (!user) {
+        const typed = String(body?.email || "").trim();
+        if (typed.length >= 2) {
+          const byName = await all<any>(env, "SELECT * FROM users WHERE lower(trim(name)) = lower(trim(?))", [typed]);
+          if (byName.length === 1) user = byName[0];
+        }
+      }
       if (!user || user.status !== "active") return fail("invalid_credentials", 401);
       if (!(await verifyPassword(password, user.password_hash))) return fail("invalid_credentials", 401);
       await clearRateLimit(env, `login:${ip}:${email}`);
