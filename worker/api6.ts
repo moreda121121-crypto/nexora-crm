@@ -204,6 +204,27 @@ export const routes6: Route[] = [
     },
   },
   {
+    // A shift that never happened has to be removable, or a trial shift sits in
+    // the shop's history for ever. Only the top level, and only while nothing
+    // real is attached to it: a shift with payments in it is history, not a typo.
+    method: "DELETE",
+    path: "/api/drawers/:id",
+    handler: async ({ env, user, params }) => {
+      requireUser({ env, user } as Ctx);
+      if (user.role !== "admin") return fail("owner_only", 403);
+      const drawer = await one<any>(env, "SELECT * FROM drawers WHERE id = ?", [params.id]);
+      if (!drawer) return fail("not_found", 404);
+      const paid = await one<any>(env, "SELECT COUNT(*) AS n FROM invoice_payments WHERE drawer_id = ?", [params.id]);
+      if (Number(paid?.n || 0) > 0) return fail("shift_has_payments", 409);
+      await run(env, [
+        { sql: "DELETE FROM drawer_moves WHERE drawer_id = ?", params: [params.id] },
+        { sql: "DELETE FROM drawers WHERE id = ?", params: [params.id] },
+      ]);
+      await audit(env, user.id, "drawer.purge", "drawer", params.id, `shift ${drawer.shift_no} removed`);
+      return json({ ok: true });
+    },
+  },
+  {
     // One shift, as paper: who opened it, who closed it, what was sold in it,
     // what should be in the box and what the person actually counted.
     method: "GET",

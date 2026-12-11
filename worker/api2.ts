@@ -725,7 +725,9 @@ export const routes2: Route[] = [
       // The name is the login now, so it has to point at one person.
       const sameName = await one<any>(env, "SELECT id FROM users WHERE lower(trim(name)) = lower(trim(?))", [name]);
       if (sameName) return fail("name_taken", 409);
-      if (!email && digits.length < 9) return fail("phone_invalid", 422);
+      // A person needs a name and a password. The phone is a contact field, not
+      // a requirement: a shop hires people who do not want their number in it.
+      if (!email && !digits) email = "";
       if (digits && (digits.length < 9 || digits.length > 15)) return fail("phone_invalid", 422);
       if (digits) {
         const samePhone = await one<any>(env, "SELECT id FROM users WHERE replace(replace(replace(phone,' ',''),'-',''),'+','') = ?", [digits]);
@@ -733,6 +735,12 @@ export const routes2: Route[] = [
         // No address given: the row still needs one internally, and this one is
         // unreachable from outside, so the phone stays the only way in.
         if (!email) email = `${digits}@phone.local`;
+      }
+      // No phone and no address: the row still needs an address internally, and
+      // this one is unreachable from outside, so the name stays the only way in.
+      if (!email) {
+        const slug = name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "user";
+        email = `${slug}-${Math.random().toString(36).slice(2, 7)}@local.invalid`;
       }
       if (!email.includes("@")) return fail("invalid_input");
       const existing = await one<any>(env, "SELECT id FROM users WHERE lower(email) = ?", [email]);

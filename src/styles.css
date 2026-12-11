@@ -1275,3 +1275,18 @@ body.print-a4 .shift-doc { width: 190mm; }
   .shift-doc { padding: 0; }
   body.print-thermal .shift-doc { width: 72mm; max-width: 72mm; }
 }
+
+/* The invoice archive's counts, as chips instead of a sentence with dots. */
+.count-chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
+.count-chip { display: inline-flex; align-items: center; gap: 4px; padding: 3px 10px; border-radius: 999px; font-size: 12px; background: #f3f0fb; color: #4c1d95; border: 1px solid #e4dcfb; font-variant-numeric: tabular-nums; }
+.count-chip.chip-ok { background: #eaf7f0; color: #1f7a52; border-color: #cdeadb; }
+.count-chip.chip-sent { background: #eef2ff; color: #3730a3; border-color: #dbe2fb; }
+
+/* The people dialog: one column that fits any window, the close button inside
+   the panel, and nothing running off the edge. */
+.modal { max-width: calc(100vw - 24px); }
+.form-grid.form-grid-1 { grid-template-columns: minmax(0, 1fr) !important; }
+.form-grid.form-grid-1 .span-2 { grid-column: auto; }
+.pw-wrap { position: relative; display: block; }
+.pw-wrap input { padding-inline-end: 40px; width: 100%; }
+.pw-eye { position: absolute; inset-inline-end: 6px; top: 50%; transform: translateY(-50%); border: 0; background: transparent; cursor: pointer; font-size: 15px; line-height: 1; padding: 4px; }

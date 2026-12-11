@@ -355,6 +355,15 @@ function Shell({
 
   const me = boot.me;
 
+  // Signing out ends the session on the server, then lands on the login screen.
+  const signOut = async () => {
+    try {
+      await api.post("/api/auth/logout");
+    } finally {
+      window.location.href = "/";
+    }
+  };
+
   return (
     <div className="app">
       <div className={`nav-scrim ${navOpen ? "show" : ""}`} onClick={() => setNavOpen(false)} aria-hidden="true" />
@@ -422,12 +431,7 @@ function Shell({
                 <button onClick={() => { setMenuOpen(false); navigate("/settings"); }}>
                   <Icon name="settings" size={15} /> {t("nav.settings")}
                 </button>
-                <button
-                  onClick={async () => {
-                    await api.post("/api/auth/logout");
-                    window.location.href = "/";
-                  }}
-                >
+                <button onClick={signOut}>
                   <Icon name="logout" size={15} /> {t("common.signOut")}
                 </button>
               </div>
@@ -448,8 +452,11 @@ function Shell({
           <div className="lang-toggle" style={{ marginInlineStart: "auto" }}>
             <button className={locale === "en" ? "active" : ""} onClick={() => setLocale("en")}>EN</button>
             <span>/</span>
-            <button className={locale === "ar" ? "active" : ""} onClick={() => setLocale("ar")}>العربية</button>
+            <button className={locale === "ar" ? "active" : ""} onClick={() => setLocale("ar")}>عربي</button>
           </div>
+          <button className="icon-btn" aria-label={t("common.signOut")} onClick={signOut}>
+            <Icon name="logout" size={17} />
+          </button>
         </div>
 
         <header className="topbar">
@@ -468,6 +475,10 @@ function Shell({
               <button className={locale === "ar" ? "active" : ""} onClick={() => setLocale("ar")}>العربية</button>
             </div>
             <NotificationsBell navigate={navigate} t={t} />
+            {/* Sign out from the header, not buried in a menu. */}
+            <button className="icon-btn" title={t("common.signOut")} aria-label={t("common.signOut")} onClick={signOut}>
+              <Icon name="logout" size={17} />
+            </button>
           </div>
         </header>
 

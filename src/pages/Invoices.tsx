@@ -1184,14 +1184,21 @@ export default function Invoices({ id, till = false }: { id?: string; till?: boo
       <div className="page-head">
         <div>
           <h1 className="page-title">{t("invoices.title")}</h1>
-          <p className="page-sub">
-            {t("invoices.subtitle")} · {counts.paid ?? 0} {t("invoices.paid")} · {counts.sent ?? 0} {t("invoices.sent")}
-            {needle ? ` · ${shownRows.length} / ${allRows.length}` : ""}
-          </p>
+          <p className="page-sub">{t("invoices.subtitle")}</p>
+          {/* The counts are their own chips: gluing them onto the sentence with
+              dots read as broken Arabic. */}
+          <div className="count-chips">
+            <span className="count-chip">{t("invoices.all")} {allRows.length}</span>
+            <span className="count-chip chip-ok">{t("invoices.paid")} {counts.paid ?? 0}</span>
+            <span className="count-chip chip-sent">{t("invoices.sent")} {counts.sent ?? 0}</span>
+            {needle ? <span className="count-chip">{shownRows.length} / {allRows.length}</span> : null}
+          </div>
         </div>
         <div className="page-actions">
-          <Button icon="plus" variant="primary" onClick={() => navigate("/pos")}>
-            {t("invoices.newTitle")}
+          {/* An invoice is made at the till, never on this page: this is the
+              archive. One labelled door, not a form. */}
+          <Button icon="store" variant="primary" onClick={() => navigate("/pos")}>
+            {t("invoices.makeAtTill")}
           </Button>
           <div style={{ width: 280 }}>
             <Input

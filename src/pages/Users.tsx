@@ -42,6 +42,8 @@ export default function Users() {
   // A password is never shown back, so a reset is a field the admin types into
   // rather than a generated value on screen.
   const [reset, setReset] = useState<{ user: any; password: string } | null>(null);
+  // Masked by default: nothing typed here is readable by whoever stands next to him.
+  const [showPw, setShowPw] = useState(false);
   const [form, setForm] = useState<any>({ name: "", phone: "", password: "", role: "sales" });
 
   const load = async () => {
@@ -65,8 +67,15 @@ export default function Users() {
 
   const add = async () => {
     if (!form.name.trim()) return toast.push(t("users.nameRequired"), "error");
+    // The phone is a contact field now: optional, but if it is typed it has to
+    // be a real number.
     const digits = String(form.phone || "").replace(/[^0-9]/g, "");
-    if (digits.length < 9) return toast.push(t("users.phoneInvalid"), "error");
+    if (digits && (digits.length < 9 || digits.length > 15)) return toast.push(t("users.phoneInvalid"), "error");
+    // The same rule the server enforces, checked before the request. The value is
+    // used exactly as typed: never trimmed, never rewritten.
+    const pw = String(form.password || "");
+    if (pw.length < 10) return toast.push(t("users.passwordTooShort"), "error");
+    if (!/[a-zA-Z]/.test(pw) || !/[0-9]/.test(pw)) return toast.push(t("users.passwordWeak"), "error");
     setBusy(true);
     try {
       await api.post<any>("/api/staff", {
@@ -112,7 +121,8 @@ export default function Users() {
 
   const saveReset = async () => {
     if (!reset) return;
-    if (reset.password.length < 8) return toast.push(t("users.passwordHint"), "error");
+    if (reset.password.length < 10) return toast.push(t("users.passwordTooShort"), "error");
+    if (!/[a-zA-Z]/.test(reset.password) || !/[0-9]/.test(reset.password)) return toast.push(t("users.passwordWeak"), "error");
     setBusy(true);
     try {
       await api.patch(`/api/staff/${reset.user.id}`, { password: reset.password });
@@ -250,7 +260,7 @@ export default function Users() {
       >
         {/* Four fields, exactly as he asked: name, phone, level, password. The
             phone is the login, so it is the one that has to be unique. */}
-        <div className="form-grid">
+        <div className="form-grid form-grid-1">
           <Field label={t("common.name")} hint={t("users.nameHint")}>
             <Input autoFocus value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} />
           </Field>
@@ -271,7 +281,18 @@ export default function Users() {
             />
           </Field>
           <Field label={t("users.password")} hint={t("users.passwordHint")}>
-            <Input dir="ltr" value={form.password} onChange={(e) => setForm({ ...form, password: e.target.value })} />
+            <div className="pw-wrap">
+              <Input
+                dir="ltr"
+                type={showPw ? "text" : "password"}
+                autoComplete="new-password"
+                value={form.password}
+                onChange={(e) => setForm({ ...form, password: e.target.value })}
+              />
+              <button type="button" className="pw-eye" onClick={() => setShowPw(!showPw)} aria-label={t("users.showPassword")}>
+                {showPw ? "🙈" : "👁"}
+              </button>
+            </div>
           </Field>
         </div>
       </Modal>
@@ -292,6 +313,7 @@ export default function Users() {
         <Field label={t("users.password")} hint={t("users.passwordHint")}>
           <Input
             dir="ltr"
+            type="password"
             autoComplete="new-password"
             value={reset?.password || ""}
             onChange={(e) => setReset(reset ? { ...reset, password: e.target.value } : null)}
