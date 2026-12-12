@@ -923,6 +923,10 @@ const en = {
   label: {
     title: "Print label",
     printAll: "Print every product label",
+    fromCode: "From code",
+    toCode: "To code",
+    allCodes: "All codes",
+    rangeEmpty: "No product falls inside that code range.",
     print: "Print",
     direct: "Print directly (USB)",
     size: "Label size",
@@ -1908,6 +1912,10 @@ const ar: Dict = {
   label: {
     title: "طباعة باركود",
     printAll: "اطبع ملصقات كل المنتجات",
+    fromCode: "من كود",
+    toCode: "إلى كود",
+    allCodes: "كل الأكواد",
+    rangeEmpty: "مفيش منتج جوه المدى ده.",
     print: "طباعة",
     direct: "طباعة مباشرة (USB)",
     size: "مقاس الاستيكر",
